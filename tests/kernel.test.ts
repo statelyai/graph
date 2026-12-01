@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGraph, createGraphNode, addNode, addEdge } from '../src';
+import { createGraph, createGraphNode, GraphInstance, addNode, addEdge } from '../src';
 import {
   getIndex,
   getCSR,
@@ -54,6 +54,17 @@ describe('memoizeByGraph', () => {
     expect(memo(g, 10)).toBe(13);
     expect(memo(g, 10)).toBe(13);
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps separate results for a wrapper and its backing graph', () => {
+    const graph = makeGraph();
+    const instance = GraphInstance.from(graph);
+    const memo = memoizeByGraph(g => g);
+    expect(memo(graph)).toBe(graph);
+    expect(memo(instance)).toBe(instance);
+    expect(getIndex(instance)).toBe(getIndex(graph));
+    invalidateIndex(instance);
+    expect(getCSR(instance)).toBe(getCSR(graph));
   });
 
   it('keys on args — different args recompute', () => {

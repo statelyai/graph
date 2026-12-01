@@ -6,7 +6,7 @@ import { createFormatConverter } from '../converter';
 import { createGraphDocumentConverter, type GraphDocumentPatchContext, type GraphDocumentPatchResult } from '../document';
 import { createMetadata, getMetadata, getRestoredRecord, createNativeCarrier, getNativeCarrier, getCarrierData, getClonedJSON, getNativeDocumentGraph, isJSONEqual, type FormatImportOptions, type FormatExportOptions } from '../preservation';
 import { getValidatedGraph } from '../structured-json';
-import { getXMLElements, getXMLAttribute, getDecodedXML, getEncodedXML, getEditedSource, getLabelChangeError, getUnsupported, type XMLElement, type TextEdit } from '../xml-document';
+import { getXMLElements, getXMLAttribute, getDecodedXML, getEncodedXML, getValidXMLText, getEditedSource, getLabelChangeError, getUnsupported, type XMLElement, type TextEdit } from '../xml-document';
 
 export interface DrawioImportOptions extends FormatImportOptions { pageId?: string; mode?: GraphMode | 'infer-arrows' }
 export interface DrawioExportOptions extends FormatExportOptions { pageId?: string; compressed?: boolean }
@@ -25,11 +25,15 @@ function getInput(source: string, options: DrawioImportOptions) { return { sourc
 function getAttribute(source: string, element: XMLElement, name: string): string | undefined {
   const attribute = getXMLAttribute(element, name);
   if (!attribute) return undefined;
+  return element.uri === '' ? attribute.value : getAttributeValue(source, attribute);
+}
+function getAttributeValue(source: string, attribute: XMLElement['attributes'][number]): string {
   const raw = source.slice(attribute.start, attribute.end);
   if (/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/.test(raw)) throw new Error('draw.io: undeclared entities are unsupported');
-  const value = getDecodedXML(raw.replace(/\r\n?/g, '\n').replace(/[\t\n]/g, ' '));
-  getEncodedXML(value, attribute.quote);
-  return value;
+  const value = /[\t\n\r]/.test(raw)
+    ? getDecodedXML(raw.replace(/\r\n|[\r\n\t]/g, ' '))
+    : attribute.value;
+  return getValidXMLText(value);
 }
 function getAttributes(source: string, element: XMLElement) {
   return Object.fromEntries(element.attributes.map((attribute) => [attribute.name, getAttribute(source, element, attribute.name)!]));
@@ -67,7 +71,11 @@ function getCompressed(source: string): string { return getBase64(deflateSync(st
 function getElements(source: string): XMLElement[] {
   if (source.length > MAX_MODEL_BYTES || XMLValidator.validate(source) !== true) throw new Error('draw.io: malformed or oversized XML');
   const elements = getXMLElements(source);
-  for (const element of elements) if (element.uri === '') for (const attr of element.attributes) getAttribute(source, element, attr.name);
+  for (const element of elements) {
+    if (element.uri === '') {
+      for (const attr of element.attributes) attr.value = getAttributeValue(source, attr);
+    }
+  }
   return elements;
 }
 function getPage(source: string, options: DrawioImportOptions): DrawioPage {
@@ -152,7 +160,12 @@ function getMode(style: Record<string, string>): GraphMode {
 
 /** Selected-page projection; arrowheads remain decorative unless inference is explicitly requested. */
 export function fromDrawio(source: string, options: DrawioImportOptions = {}): Graph {
-  const page = getPage(source, options), cells = getCells(page), byId = new Map(cells.map((cell) => [cell.id, cell]));
+  const page = getPage(source, options);
+  return getDrawioGraph(source, options, page, getCells(page));
+}
+
+function getDrawioGraph(source: string, options: DrawioImportOptions, page: DrawioPage, cells: DrawioCell[]): Graph {
+  const byId = new Map(cells.map((cell) => [cell.id, cell]));
   const nodeCells = cells.filter((cell) => cell.attributes.vertex === '1'), edgeCells = cells.filter((cell) => cell.attributes.edge === '1');
   if (nodeCells.some((cell) => cell.attributes.edge === '1')) throw new Error('draw.io: a cell cannot be both vertex and edge');
   const nodeIDs = new Set(nodeCells.map((cell) => cell.id));
@@ -243,7 +256,8 @@ function getPageOutput(outerSource: string, page: DrawioPage, inner: string): st
 }
 function getDrawioPatch(context: GraphDocumentPatchContext<string>, options: DrawioImportOptions): GraphDocumentPatchResult<string> {
   const invalid = getLabelChangeError(context.changes); if (invalid) return invalid;
-  const page = getPage(context.source, options), cells = getCells(page), imported = fromDrawio(context.source, options);
+  const page = getPage(context.source, options), cells = getCells(page);
+  const imported = getDrawioGraph(context.source, options, page, cells);
   const nodeCells = cells.filter((cell) => cell.attributes.vertex === '1'), edgeCells = cells.filter((cell) => cell.attributes.edge === '1');
   const importedNodes = new Map(imported.nodes.map((node, index) => [node.id, nodeCells[index]]));
   const importedEdges = new Map(imported.edges.map((edge, index) => [edge.id, edgeCells[index]]));

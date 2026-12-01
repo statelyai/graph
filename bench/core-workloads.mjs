@@ -8,6 +8,9 @@ const {
   addEdge, addEntities, addNode, createGraph, createVisualGraph, genBFS,
   getRelativeDistanceMap, getShortestPaths, updateNode,
 } = await import(pathToFileURL(resolve('dist/index.mjs')));
+const { drawioDocumentConverter, fromDrawio, toDrawio } = await import(
+  pathToFileURL(resolve('dist/formats/drawio/index.mjs'))
+);
 
 const nodeCount = 16_000;
 const nodes = Array.from({ length: nodeCount }, (_, i) => ({ id: 'n' + i }));
@@ -73,6 +76,14 @@ function getPathsResult() {
   return steps;
 }
 
+function getDrawioResult() {
+  const original = createGraph({ nodes: nodes.slice(0, 1200) });
+  const document = drawioDocumentConverter.from(toDrawio(original));
+  for (const node of document.graph.nodes) node.label = node.id;
+  const restored = fromDrawio(drawioDocumentConverter.to(document));
+  return restored.nodes.filter(node => node.label === node.id).length;
+}
+
 console.log(JSON.stringify(Object.fromEntries([
   getTiming('build, edit and traverse', 2, 5000, getEditorResult),
   getTiming('100 small batches', 2, nodeCount + 200, getBatchResult),
@@ -80,6 +91,7 @@ console.log(JSON.stringify(Object.fromEntries([
     const g = createVisualGraph(visualConfig);
     return g.nodes.length + g.edges.length + g.nodes.filter(n => n.x === 20 && n.ports[0].width === 0).length;
   }),
+  getTiming('draw.io label round trip', 1, 1200, getDrawioResult),
   getTiming('create and traverse', 6, nodeCount, () => getVisitCount(createGraph(config))),
   getTiming('warm traversal', 30, nodeCount, () => getVisitCount(graph)),
   getTiming('64 nearby path queries', 3, 64, getPathsResult),

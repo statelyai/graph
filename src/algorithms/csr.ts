@@ -56,14 +56,16 @@ export interface GraphCSR {
   hasNonDirected: boolean;
 }
 
-interface IndexedGraphCSR extends GraphCSR {
-  hasExplicitWeights: boolean;
+const weightedSnapshots = new WeakSet<GraphCSR>();
+
+export function hasExplicitEdgeWeights(csr: GraphCSR): boolean {
+  return weightedSnapshots.has(csr);
 }
 
 interface CsrCacheEntry {
   version: number;
   mode: GraphMode;
-  csr: IndexedGraphCSR;
+  csr: GraphCSR;
 }
 
 const csrCache = new WeakMap<GraphIndexState, CsrCacheEntry>();
@@ -81,7 +83,7 @@ onIndexNodeReplaced((idx, arrayIndex, node) => {
 });
 
 /** Get or lazily (re)build the CSR snapshot for a graph. */
-export function getCSR(graph: Graph): IndexedGraphCSR {
+export function getCSR(graph: Graph): GraphCSR {
   const idx = getIndexState(graph);
   const cached = csrCache.get(idx);
   if (cached && cached.version === idx.version && cached.mode === graph.mode) {
@@ -92,7 +94,7 @@ export function getCSR(graph: Graph): IndexedGraphCSR {
   return csr;
 }
 
-function buildCSR(graph: Graph): IndexedGraphCSR {
+function buildCSR(graph: Graph): GraphCSR {
   const n = graph.nodes.length;
   const m = graph.edges.length;
   const nodes = graph.nodes.slice();
@@ -173,7 +175,7 @@ function buildCSR(graph: Graph): IndexedGraphCSR {
     }
   }
 
-  return {
+  const csr = {
     nodes,
     ids,
     indexOf,
@@ -186,8 +188,9 @@ function buildCSR(graph: Graph): IndexedGraphCSR {
     firstNegativeEdge,
     firstNonFiniteWeightEdge,
     hasNonDirected,
-    hasExplicitWeights,
   };
+  if (hasExplicitWeights) weightedSnapshots.add(csr);
+  return csr;
 }
 
 /**

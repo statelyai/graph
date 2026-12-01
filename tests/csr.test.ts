@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   createGraph,
+  GraphInstance,
   addEdge,
   addNode,
   deleteEdge,
@@ -68,10 +69,11 @@ describe('CSR cache invalidation', () => {
         { id: 'ac', sourceId: 'a', targetId: 'c' },
       ],
     });
+    const instance = GraphInstance.from(graph);
     const getSteps = () =>
-      getShortestPaths(graph, { from: 'a', to: 'c' })[0].steps.map(step => step.edge.id);
+      getShortestPaths(instance, { from: 'a', to: 'c' })[0].steps.map(step => step.edge.id);
     expect(getSteps()).toEqual(['ac']);
-    updateEdge(graph, 'ac', { weight: 3 });
+    instance.updateEdge('ac', { weight: 3 });
     expect(getSteps()).toEqual(['ab', 'bc']);
     updateEdge(graph, 'ac', { weight: null });
     expect(getSteps()).toEqual(['ac']);

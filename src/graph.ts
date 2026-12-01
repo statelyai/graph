@@ -21,6 +21,7 @@ import {
   getIndex,
   invalidateIndex,
   indexAddNode,
+  indexOwner,
   indexAddEdge,
   indexReparentNode,
   indexReplaceNode,
@@ -199,13 +200,11 @@ export function createVisualGraph<N = any, E = any, G = any, P = any>(
 ): VisualGraph<N, E, G, P> {
   const graph = createGraph(config);
   graph.direction = config?.direction ?? 'down';
-  for (const node of graph.nodes) {
+  graph.nodes.forEach((node) => {
     updateVisualBounds(node);
-    if (node.ports) {
-      for (const port of node.ports) updateVisualBounds(port);
-    }
-  }
-  for (const edge of graph.edges) updateVisualBounds(edge);
+    node.ports?.forEach(updateVisualBounds);
+  });
+  graph.edges.forEach(updateVisualBounds);
   // The factory owns these entities. All required visual fields are now set.
   return graph as VisualGraph<N, E, G, P>;
 }
@@ -1112,6 +1111,10 @@ export class GraphInstance<N = any, E = any, G = any, P = any> {
     ) as GraphInstance<N, E, G, P>;
     instance.graph = graph;
     return instance;
+  }
+
+  get [indexOwner]() {
+    return this.graph;
   }
 
   get id() {

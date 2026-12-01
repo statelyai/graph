@@ -37,6 +37,14 @@ export interface GraphIndex extends GraphIndexState {
 // retain every graph and index it touched until the loop returned.
 const indexes = new WeakMap<Graph, GraphIndexState>();
 
+// GraphInstance and its backing graph share mutation notifications and caches.
+export const indexOwner = Symbol('indexOwner');
+
+function getIndexOwner(graph: Graph & { [indexOwner]?: Graph }): Graph {
+  while (graph[indexOwner]) graph = graph[indexOwner];
+  return graph;
+}
+
 // Public API
 
 /**
@@ -76,6 +84,7 @@ function hasIndexTables(state: GraphIndexState): state is GraphIndex {
 
 // CSR traversal needs the shared revision, but uses its own adjacency tables.
 export function getIndexState(graph: Graph): GraphIndexState {
+  graph = getIndexOwner(graph);
   let idx = indexes.get(graph);
   // Rebuild when the arrays were replaced (immutable-style update) or
   // counts changed — the cached index describes different arrays.
@@ -117,7 +126,7 @@ export function getIndexState(graph: Graph): GraphIndexState {
  * ```
  */
 export function invalidateIndex(graph: Graph): void {
-  indexes.delete(graph);
+  indexes.delete(getIndexOwner(graph));
 }
 
 /**
