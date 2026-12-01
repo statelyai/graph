@@ -10,6 +10,7 @@ interface XMLElement {
 }
 
 function getDecodedXML(value: string): string {
+  if (!value.includes('&')) return value;
   return value.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (match, hex, decimal, name) => {
     if (hex || decimal) {
       const code = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
@@ -108,12 +109,16 @@ function isCoreXML(element: XMLElement, format: 'graphml' | 'gexf'): boolean {
     : ['http://gexf.net/1.3', 'http://gexf.net/1.2draft', 'http://www.gexf.net/1.2draft'].includes(element.uri));
 }
 
-function getEncodedXML(value: string, quote?: string): string {
-  // XML 1.0 characters, including rejection of lone UTF-16 surrogates.
-  for (const character of value) {
-    const code = character.codePointAt(0)!;
-    if (!(code === 9 || code === 10 || code === 13 || (code >= 32 && code <= 0xd7ff) || (code >= 0xe000 && code <= 0xfffd) || (code >= 0x10000 && code <= 0x10ffff))) throw new Error('invalid-native-label: label contains a character outside XML 1.0');
+// The Unicode flag treats a surrogate pair as one code point and rejects lone surrogates.
+export function getValidXMLText(value: string): string {
+  if (/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/u.test(value)) {
+    throw new Error('invalid-native-label: label contains a character outside XML 1.0');
   }
+  return value;
+}
+
+function getEncodedXML(value: string, quote?: string): string {
+  getValidXMLText(value);
   const escaped = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/\r/g, '&#13;').replace(quote === "'" ? /'/g : /"/g, quote === "'" ? '&apos;' : '&quot;');
   return quote ? escaped.replace(/[\t\n]/g, (character) => character === '\t' ? '&#9;' : '&#10;') : escaped;

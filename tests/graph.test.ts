@@ -262,6 +262,11 @@ describe('Mutable: addNode / addEdge', () => {
     );
   });
 
+  it('addNode() can reference itself as its initial node', () => {
+    const g = createGraph();
+    expect(addNode(g, { id: 'a', initialNodeId: 'a' }).initialNodeId).toBe('a');
+  });
+
   it('addNode() throws on invalid initialNodeId', () => {
     const g = createGraph();
     expect(() => addNode(g, { id: 'a', initialNodeId: 'missing' })).toThrow(

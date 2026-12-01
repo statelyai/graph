@@ -17,14 +17,21 @@
  */
 
 import type { Graph } from './types';
-import { getIndex, invalidateIndex, type GraphIndex } from './indexing';
+import {
+  getIndex,
+  getIndexState,
+  invalidateIndex,
+  type GraphIndex,
+  type GraphIndexState,
+} from './indexing';
 import { getCSR, type GraphCSR } from './algorithms/csr';
 
 export { getIndex, invalidateIndex, getCSR };
 export type { GraphIndex, GraphCSR };
 
-/** Per-graph-index memoization store. */
+/** Cached results for one graph revision. */
 interface MemoEntry<R> {
+  index: GraphIndexState;
   /** The index `version` these results were computed against. */
   version: number;
   /** argsKey → memoized result */
@@ -37,10 +44,9 @@ interface MemoEntry<R> {
  * index `version` (see the module invalidation contract) and transparently
  * invalidates the cache; the next call recomputes.
  *
- * The cache is a {@link WeakMap} keyed on the graph's {@link GraphIndex} object
- * (via {@link getIndex}), so entries are garbage-collected with the graph and
- * different graphs never share results. Within one index, results are keyed by
- * an `argsKey` — `options.key(...args)` if provided, else `JSON.stringify(args)`.
+ * The cache keys results by graph object and checks the index identity and version
+ * on every call. Entries are garbage-collected with the graph. Argument keys
+ * come from `options.key(...args)` or default to `JSON.stringify(args)`.
  *
  * **The library itself never pre-memoizes algorithm results — callers opt in.**
  *
@@ -71,17 +77,17 @@ export function memoizeByGraph<Args extends unknown[], R>(
   fn: (graph: Graph, ...args: Args) => R,
   options?: { key?: (...args: Args) => string },
 ): (graph: Graph, ...args: Args) => R {
-  const cache = new WeakMap<GraphIndex, MemoEntry<R>>();
+  const cache = new WeakMap<Graph, MemoEntry<R>>();
   const keyFn = options?.key;
 
   return (graph: Graph, ...args: Args): R => {
-    const idx = getIndex(graph);
-    let entry = cache.get(idx);
+    const idx = getIndexState(graph);
+    let entry = cache.get(graph);
 
-    if (!entry || entry.version !== idx.version) {
+    if (!entry || entry.index !== idx || entry.version !== idx.version) {
       // Stale (or absent) — the index describes a different graph state.
-      entry = { version: idx.version, results: new Map<string, R>() };
-      cache.set(idx, entry);
+      entry = { index: idx, version: idx.version, results: new Map<string, R>() };
+      cache.set(graph, entry);
     }
 
     const argsKey = keyFn ? keyFn(...args) : JSON.stringify(args);

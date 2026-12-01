@@ -32,6 +32,10 @@ describe('draw.io selected-page XML', () => {
     expect(graph.edges[0].data.labelGeometry).toMatchObject({ x: '0.5', y: '-12', relative: '1' });
     expect(graph.edges[0].points).toEqual([{ x: 250, y: 140 }, { x: 400, y: 140 }]);
   });
+  it('normalizes literal attribute whitespace and preserves character references', () => {
+    const source = single.replace('OLD', 'A\r\nB\tC&#9;D&#10;E &amp; &#x1f600;');
+    expect(fromDrawio(source).nodes[0].label).toBe('A B C\tD\nE & 😀');
+  });
   it('defaults to directed mode without inferring decorative arrowheads', () => {
     expect(fromDrawio(single).mode).toBe('directed');
     expect(fromDrawio(single).edges[0].mode).toBe('directed');

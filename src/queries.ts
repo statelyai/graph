@@ -741,8 +741,8 @@ export function getRelativeDistanceMap(
   dist.set(sourceId, 0);
   const queue: string[] = [sourceId];
 
-  while (queue.length > 0) {
-    const id = queue.shift()!;
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head];
     const d = dist.get(id)!;
 
     for (const eid of idx.outEdges.get(id) ?? []) {
