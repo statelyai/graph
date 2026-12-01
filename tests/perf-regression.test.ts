@@ -129,10 +129,9 @@ describe('genShortestPaths lazy path materialization', () => {
     // Only the source node and the first target node may be touched. Full
     // (eager) materialization reads ≥ N node elements.
     expect(counts.nodeReads).toBeLessThan(10);
-    // The unweighted-search check sweeps edges once (N-1 reads) and the one
-    // yielded path reads its single edge. The old eager implementation also
-    // converted every node's predecessor list to objects up front (~2x).
-    expect(counts.edgeReads).toBeLessThan(N + 100);
+    // The CSR already records whether any edge has a weight. Only the
+    // yielded path needs an edge object from the graph.
+    expect(counts.edgeReads).toBe(1);
   });
 
   it('full consumption still materializes every path (sanity check)', () => {

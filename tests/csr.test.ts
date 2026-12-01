@@ -11,6 +11,7 @@ import {
   getConnectedComponents,
   getPageRank,
   getClosenessCentrality,
+  getShortestPaths,
 } from '../src/algorithms';
 
 /**
@@ -56,6 +57,24 @@ describe('CSR cache invalidation', () => {
     );
     expect(components).toContainEqual(['a', 'c']);
     expect(components).toContainEqual(['b']);
+  });
+
+  it('switches path search when the first explicit weight is added or cleared', () => {
+    const graph = createGraph({
+      nodes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
+      edges: [
+        { id: 'ab', sourceId: 'a', targetId: 'b' },
+        { id: 'bc', sourceId: 'b', targetId: 'c' },
+        { id: 'ac', sourceId: 'a', targetId: 'c' },
+      ],
+    });
+    const getSteps = () =>
+      getShortestPaths(graph, { from: 'a', to: 'c' })[0].steps.map(step => step.edge.id);
+    expect(getSteps()).toEqual(['ac']);
+    updateEdge(graph, 'ac', { weight: 3 });
+    expect(getSteps()).toEqual(['ab', 'bc']);
+    updateEdge(graph, 'ac', { weight: null });
+    expect(getSteps()).toEqual(['ac']);
   });
 
   it('reflects per-edge mode changes via updateEdge', () => {

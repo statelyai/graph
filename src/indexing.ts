@@ -2,17 +2,7 @@ import type { Graph, GraphNode, GraphEdge } from './types';
 
 // Index types
 
-export interface GraphIndex {
-  /** id → array index for nodes */
-  nodeById: Map<string, number>;
-  /** id → array index for edges */
-  edgeById: Map<string, number>;
-  /** nodeId → outgoing edge ids (source === nodeId) */
-  outEdges: Map<string, string[]>;
-  /** nodeId → incoming edge ids (target === nodeId) */
-  inEdges: Map<string, string[]>;
-  /** parentId → child node ids */
-  childNodes: Map<string | null, string[]>;
+export interface GraphIndexState {
   /** Staleness detection */
   nodeCount: number;
   edgeCount: number;
@@ -26,13 +16,26 @@ export interface GraphIndex {
   version: number;
 }
 
+export interface GraphIndex extends GraphIndexState {
+  /** id → array index for nodes */
+  nodeById: Map<string, number>;
+  /** id → array index for edges */
+  edgeById: Map<string, number>;
+  /** nodeId → outgoing edge ids (source === nodeId) */
+  outEdges: Map<string, string[]>;
+  /** nodeId → incoming edge ids (target === nodeId) */
+  inEdges: Map<string, string[]>;
+  /** parentId → child node ids */
+  childNodes: Map<string | null, string[]>;
+}
+
 // WeakMap cache
 
 // No WeakRef memo in front of this map: creating or dereferencing a WeakRef
 // keeps its target alive until the current job ends, so a synchronous loop
 // over many transient graphs (e.g. one subgraph per Yen spur node) would
 // retain every graph and index it touched until the loop returned.
-const indexes = new WeakMap<Graph, GraphIndex>();
+const indexes = new WeakMap<Graph, GraphIndexState>();
 
 // Public API
 
@@ -62,6 +65,17 @@ const indexes = new WeakMap<Graph, GraphIndex>();
  * ```
  */
 export function getIndex(graph: Graph): GraphIndex {
+  const state = getIndexState(graph);
+  if (hasIndexTables(state)) return state;
+  return Object.assign(state, createIndexTables(graph));
+}
+
+function hasIndexTables(state: GraphIndexState): state is GraphIndex {
+  return 'nodeById' in state;
+}
+
+// CSR traversal needs the shared revision, but uses its own adjacency tables.
+export function getIndexState(graph: Graph): GraphIndexState {
   let idx = indexes.get(graph);
   // Rebuild when the arrays were replaced (immutable-style update) or
   // counts changed — the cached index describes different arrays.
@@ -72,7 +86,13 @@ export function getIndex(graph: Graph): GraphIndex {
     idx.nodeCount !== graph.nodes.length ||
     idx.edgeCount !== graph.edges.length
   ) {
-    idx = buildIndex(graph);
+    idx = {
+      nodeCount: graph.nodes.length,
+      edgeCount: graph.edges.length,
+      nodesRef: graph.nodes,
+      edgesRef: graph.edges,
+      version: 0,
+    };
     indexes.set(graph, idx);
   }
   return idx;
@@ -125,13 +145,13 @@ export function getGraphSnapshot<G extends Graph<any, any, any, any>>(
     edges: graph.edges,
     data: graph.data,
   };
-  indexes.set(snapshot, getIndex(graph));
+  indexes.set(snapshot, getIndexState(graph));
   return snapshot;
 }
 
 // Full rebuild
 
-function buildIndex(graph: Graph): GraphIndex {
+function createIndexTables(graph: Graph) {
   const nodeById = new Map<string, number>();
   const edgeById = new Map<string, number>();
   const outEdges = new Map<string, string[]>();
@@ -162,11 +182,6 @@ function buildIndex(graph: Graph): GraphIndex {
     outEdges,
     inEdges,
     childNodes,
-    nodeCount: graph.nodes.length,
-    edgeCount: graph.edges.length,
-    nodesRef: graph.nodes,
-    edgesRef: graph.edges,
-    version: 0,
   };
 }
 

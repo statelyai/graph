@@ -1,5 +1,5 @@
 import type { Graph, GraphMode, GraphNode } from '../types';
-import { getIndex, onIndexNodeReplaced, type GraphIndex } from '../indexing';
+import { getIndexState, onIndexNodeReplaced, type GraphIndexState } from '../indexing';
 import { getEdgeMode } from '../mode';
 
 /**
@@ -13,7 +13,7 @@ import { getEdgeMode } from '../mode';
  *   ways (each carrying the same `edgeIndex` into `graph.edges`).
  * - `in*` mirrors the arcs ("which arcs can reach me, and from where").
  *
- * Cached per {@link GraphIndex} object and revalidated against the index
+ * Cached per {@link GraphIndexState} object and revalidated against the index
  * `version` and `graph.mode`, so it inherits the index staleness contract:
  * array replacement / length changes / API mutations are detected; direct
  * in-place field mutation requires `invalidateIndex()` (same as the index).
@@ -56,13 +56,17 @@ export interface GraphCSR {
   hasNonDirected: boolean;
 }
 
+interface IndexedGraphCSR extends GraphCSR {
+  hasExplicitWeights: boolean;
+}
+
 interface CsrCacheEntry {
   version: number;
   mode: GraphMode;
-  csr: GraphCSR;
+  csr: IndexedGraphCSR;
 }
 
-const csrCache = new WeakMap<GraphIndex, CsrCacheEntry>();
+const csrCache = new WeakMap<GraphIndexState, CsrCacheEntry>();
 
 // updateNode replaces the node object without touching the arrays, so no
 // version/staleness check can catch it — patch the cached snapshot slot
@@ -77,8 +81,8 @@ onIndexNodeReplaced((idx, arrayIndex, node) => {
 });
 
 /** Get or lazily (re)build the CSR snapshot for a graph. */
-export function getCSR(graph: Graph): GraphCSR {
-  const idx = getIndex(graph);
+export function getCSR(graph: Graph): IndexedGraphCSR {
+  const idx = getIndexState(graph);
   const cached = csrCache.get(idx);
   if (cached && cached.version === idx.version && cached.mode === graph.mode) {
     return cached.csr;
@@ -88,7 +92,7 @@ export function getCSR(graph: Graph): GraphCSR {
   return csr;
 }
 
-function buildCSR(graph: Graph): GraphCSR {
+function buildCSR(graph: Graph): IndexedGraphCSR {
   const n = graph.nodes.length;
   const m = graph.edges.length;
   const nodes = graph.nodes.slice();
@@ -108,8 +112,10 @@ function buildCSR(graph: Graph): GraphCSR {
   let firstNegativeEdge = -1;
   let firstNonFiniteWeightEdge = -1;
   let hasNonDirected = false;
+  let hasExplicitWeights = false;
   for (let e = 0; e < m; e++) {
     const edge = graph.edges[e];
+    if (edge.weight !== undefined) hasExplicitWeights = true;
     const weight = edge.weight ?? 1;
     if (firstNonFiniteWeightEdge === -1 && !Number.isFinite(weight)) {
       firstNonFiniteWeightEdge = e;
@@ -180,6 +186,7 @@ function buildCSR(graph: Graph): GraphCSR {
     firstNegativeEdge,
     firstNonFiniteWeightEdge,
     hasNonDirected,
+    hasExplicitWeights,
   };
 }
 

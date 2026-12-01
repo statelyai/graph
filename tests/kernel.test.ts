@@ -29,6 +29,17 @@ describe('kernel re-exports', () => {
     expect(csr.indexOf.get('a')).toBe(0);
   });
 
+  it('defers edge ID lookups until the adjacency index is requested', () => {
+    const graph = makeGraph();
+    const readId = vi.fn(() => 'e1');
+    Object.defineProperty(graph.edges[0], 'id', { get: readId });
+    const csr = getCSR(graph);
+    expect(csr.outTargets[0]).toBe(1);
+    expect(readId).not.toHaveBeenCalled();
+    expect(getIndex(graph).outEdges.get('a')).toEqual(['e1']);
+    expect(getCSR(graph)).toBe(csr);
+  });
+
   it('exposes invalidateIndex', () => {
     expect(typeof invalidateIndex).toBe('function');
   });

@@ -12,9 +12,7 @@ import type {
   EntitiesUpdate,
   VisualGraphConfig,
   VisualGraph,
-  VisualNode,
-  VisualEdge,
-  VisualPort,
+  GraphEntity,
   TransitionOptions,
   NodeUpdate,
   EdgeUpdate,
@@ -68,11 +66,11 @@ function validatePortNames(ports: PortConfig[]): void {
 }
 
 function validateNodeReference(
-  nodeIds: Set<string>,
+  hasId: (id: string) => boolean,
   ref: string | null | undefined,
   message: (ref: string) => string,
 ): void {
-  if (ref != null && !nodeIds.has(ref)) {
+  if (ref != null && !hasId(ref)) {
     throw new Error(message(ref));
   }
 }
@@ -199,42 +197,24 @@ export function createGraph<N = any, E = any, G = any, P = any>(
 export function createVisualGraph<N = any, E = any, G = any, P = any>(
   config?: VisualGraphConfig<N, E, G, P>,
 ): VisualGraph<N, E, G, P> {
-  const base = createGraph(config);
-  return {
-    ...base,
-    direction: config?.direction ?? 'down',
-    nodes: base.nodes.map((n): VisualNode<N, P> => {
-      const { ports, ...rest } = n;
-      return {
-        ...rest,
-        x: n.x ?? 0,
-        y: n.y ?? 0,
-        width: n.width ?? 0,
-        height: n.height ?? 0,
-        ...(n.shape !== undefined && { shape: n.shape }),
-        ...(ports !== undefined && {
-          ports: ports.map(
-            (p): VisualPort<P> => ({
-              ...p,
-              x: p.x ?? 0,
-              y: p.y ?? 0,
-              width: p.width ?? 0,
-              height: p.height ?? 0,
-            }),
-          ),
-        }),
-      };
-    }),
-    edges: base.edges.map(
-      (e): VisualEdge<E> => ({
-        ...e,
-        x: e.x ?? 0,
-        y: e.y ?? 0,
-        width: e.width ?? 0,
-        height: e.height ?? 0,
-      }),
-    ),
-  };
+  const graph = createGraph(config);
+  graph.direction = config?.direction ?? 'down';
+  for (const node of graph.nodes) {
+    updateVisualBounds(node);
+    if (node.ports) {
+      for (const port of node.ports) updateVisualBounds(port);
+    }
+  }
+  for (const edge of graph.edges) updateVisualBounds(edge);
+  // The factory owns these entities. All required visual fields are now set.
+  return graph as VisualGraph<N, E, G, P>;
+}
+
+function updateVisualBounds(entity: GraphEntity): void {
+  entity.x ??= 0;
+  entity.y ??= 0;
+  entity.width ??= 0;
+  entity.height ??= 0;
 }
 
 /**
@@ -439,7 +419,7 @@ export function addNode<N, P = any>(
     throw new Error(`Parent node "${config.parentId}" does not exist`);
   }
   validateNodeReference(
-    new Set([...idx.nodeById.keys(), config.id]),
+    (id) => id === config.id || idx.nodeById.has(id),
     config.initialNodeId,
     (initialNodeId) => `Initial node "${initialNodeId}" does not exist`,
   );
@@ -652,7 +632,7 @@ export function updateNode<N, P = any>(
     }
   }
   validateNodeReference(
-    new Set(idx.nodeById.keys()),
+    (id) => idx.nodeById.has(id),
     update.initialNodeId,
     (initialNodeId) => `Initial node "${initialNodeId}" does not exist`,
   );
@@ -841,22 +821,23 @@ export function addEntities<N, E>(
   const nodeConfigs = entities.nodes ?? [];
   if (nodeConfigs.length > 0) {
     const idx = getIndex(graph);
-    const nodeIds = new Set(idx.nodeById.keys());
+    const addedIds = new Set<string>();
+    const hasId = (id: string) => addedIds.has(id) || idx.nodeById.has(id);
     for (const nodeConfig of nodeConfigs) {
-      if (nodeIds.has(nodeConfig.id)) {
+      if (hasId(nodeConfig.id)) {
         throw new Error(`Node "${nodeConfig.id}" already exists`);
       }
-      nodeIds.add(nodeConfig.id);
+      addedIds.add(nodeConfig.id);
     }
     const nodes = nodeConfigs.map(createGraphNode);
     for (const nodeConfig of nodeConfigs) {
       validateNodeReference(
-        nodeIds,
+        hasId,
         nodeConfig.parentId,
         (parentId) => `Parent node "${parentId}" does not exist`,
       );
       validateNodeReference(
-        nodeIds,
+        hasId,
         nodeConfig.initialNodeId,
         (initialNodeId) => `Initial node "${initialNodeId}" does not exist`,
       );

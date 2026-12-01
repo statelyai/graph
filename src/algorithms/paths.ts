@@ -194,7 +194,7 @@ function computeShortestDistances<N, E>(
     "Use { algorithm: 'bellman-ford' } instead.",
   );
 
-  const useBFS = !getWeight && !graph.edges.some((edge) => edge.weight !== undefined);
+  const useBFS = !getWeight && !csr.hasExplicitWeights;
 
   if (useBFS) {
     const queue = new Int32Array(n);
