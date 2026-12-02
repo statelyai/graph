@@ -1,5 +1,11 @@
 # @statelyai/graph
 
+## 2.7.1
+
+### Patch Changes
+
+- [#60](https://github.com/statelyai/graph/pull/60) [`8f2ffe0`](https://github.com/statelyai/graph/commit/8f2ffe0a1c11f84cbc6cf814003611dd45aa98e2) Thanks [@davidkpiano](https://github.com/davidkpiano)! - Speed up node additions and updates, visual graph creation, first traversals, repeated unweighted shortest-path queries, sibling distance queries, and draw.io imports and label edits.
+
 ## 2.7.0
 
 ### Minor Changes
