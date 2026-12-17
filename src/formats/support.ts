@@ -184,6 +184,24 @@ export const FORMAT_SUPPORT_MATRIX: FormatSupportEntry[] = [
     notes: ["Scoped C4 Context/Container/Component/Dynamic/Deployment macros, boundaries, typed entities, technologies, descriptions and relation arguments are mapped. Unsupported renderer/update macros reject projection; verified declaration-label patches retain source."],
   },
   {
+    id: 'mermaid/agentflow', importPath: '@statelyai/graph/mermaid',
+    preservation: { graph: 'partial', native: 'partial', document: 'partial' },
+    features: { directed: 'full', undirected: 'partial', hierarchy: 'full', ports: 'none', visual: 'partial', style: 'none', weight: 'none', roundTrip: 'partial' },
+    notes: ["Mermaid13 agentflow task/tool/input/decision/refdoc/action vertices, connectors, flow containers (parent nodes), global blocks and sequence/failure/reference links map to Graph. Styles, classes, clicks, collapsed views and other vertex metadata reject projection; documents retain source exactly."],
+  },
+  {
+    id: 'mermaid/kanban', importPath: '@statelyai/graph/mermaid',
+    preservation: { graph: 'partial', native: 'partial', document: 'partial' },
+    features: { directed: 'none', undirected: 'none', hierarchy: 'full', ports: 'none', visual: 'partial', style: 'none', weight: 'none', roundTrip: 'partial' },
+    notes: ["Kanban columns are top-level nodes and cards their children, with ticket/assigned/priority item data. Boards have no links; icons, classes and other item data reject projection; documents retain source exactly."],
+  },
+  {
+    id: 'mermaid/treeview', importPath: '@statelyai/graph/mermaid',
+    preservation: { graph: 'partial', native: 'partial', document: 'partial' },
+    features: { directed: 'none', undirected: 'none', hierarchy: 'full', ports: 'none', visual: 'partial', style: 'partial', weight: 'none', roundTrip: 'partial' },
+    notes: ["Mermaid13 treeView-beta rows map to a node tree with path IDs and name labels, directory flags, icons, classes, descriptions and title. Box-drawn input and accessibility statements reject projection; documents retain source exactly."],
+  },
+  {
     id: 'mermaid/usecase', importPath: '@statelyai/graph/mermaid',
     preservation: { graph: 'partial', native: 'partial', document: 'partial' },
     features: { directed: 'full', undirected: 'partial', hierarchy: 'partial', ports: 'none', visual: 'partial', style: 'partial', weight: 'none', roundTrip: 'partial' },

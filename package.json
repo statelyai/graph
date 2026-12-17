@@ -142,7 +142,7 @@
     "graphology-types": "^0.24.8",
     "gremlin": "3.8.2",
     "jsdom": "30.1.2",
-    "mermaid": "12.1.0",
+    "mermaid": "13.0.0",
     "n3": "2.13.12",
     "ngraph.graph": "^20.1.2",
     "ngraph.path": "^1.6.1",
