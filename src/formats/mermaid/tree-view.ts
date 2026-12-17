@@ -35,8 +35,12 @@ export function fromMermaidTreeView(input: string): MermaidTreeViewGraph {
     if (titleMatch) { title = titleMatch[1].trim(); continue; }
     if (/^[│├└─┬┼|`+\\-]/.test(line) || /^acc(?:Title|Descr)\b/.test(line)) throw new Error(`Mermaid TreeView: unsupported statement ${line}`);
     let rest: string; let name: string;
-    const quoted = line.match(/^("([^"\n]*)"|'([^'\n]*)')(\/?)/);
-    if (quoted) { name = (quoted[2] ?? quoted[3]) + quoted[4]; rest = line.slice(quoted[0].length); }
+    const quoted = line.match(/^("([^"\n]*)"|'([^'\n]*)')/);
+    if (quoted) {
+      // Mermaid reads a directory slash only inside the quotes (`"my dir/"`).
+      if (line[quoted[0].length] === '/') throw new Error('Mermaid TreeView: put a quoted directory slash inside the quotes ("name/")');
+      name = quoted[2] ?? quoted[3]; rest = line.slice(quoted[0].length);
+    }
     else {
       const end = line.search(/\s+(?::::|icon\(|##)/);
       name = end < 0 ? line : line.slice(0, end); rest = end < 0 ? '' : line.slice(end);
@@ -61,9 +65,11 @@ export function fromMermaidTreeView(input: string): MermaidTreeViewGraph {
   return getMermaidProfileGraph(nodes, [], { diagramType: 'treeView' as const, ...(title && { title }), ...(source && { source }) });
 }
 
-function toTreeViewName(name: string): string {
-  if (!name || /["\n\r]/.test(name)) throw new Error('Mermaid TreeView: names must be non-empty without quotes or line breaks');
-  return /^\s|\s$|^['│├└─┬┼|`+\\-]|\/|\s(?::::|icon\(|##)|^title\s/.test(name) ? `"${name}"` : name;
+function toTreeViewName(name: string, directory: boolean): string {
+  if (!name || /["\n\r]/.test(name) || name.endsWith('/')) throw new Error('Mermaid TreeView: names must be non-empty, without quotes, line breaks or a trailing slash');
+  const text = directory ? `${name}/` : name;
+  // Quote names Mermaid would misread; a directory's slash goes inside the quotes.
+  return /^\s|\s$|^['│├└─┬┼|`+\\-]|\/|\s(?::::|icon\(|##)|^title\s/.test(name) ? `"${text}"` : text;
 }
 
 /** Writes a tree graph (no links) as Mermaid 13 `treeView-beta` text. */
@@ -79,7 +85,7 @@ export function toMermaidTreeView(graph: MermaidTreeViewGraph): string {
     if (node.ports?.length) throw new Error('Mermaid TreeView: ports are unsupported');
     const level = node.parentId == null ? 0 : depth.get(node.parentId)! + 1; depth.set(node.id, level);
     const data = node.data ?? {};
-    let line = `${'    '.repeat(level + 1)}${toTreeViewName(node.label ?? node.id)}${data.directory ? '/' : ''}`;
+    let line = `${'    '.repeat(level + 1)}${toTreeViewName(node.label ?? node.id, Boolean(data.directory))}`;
     if (data.icon !== undefined) { if (!/^[A-Za-z0-9_:.-]+$/.test(data.icon)) throw new Error('Mermaid TreeView: invalid icon'); line += ` icon(${data.icon})`; }
     if (data.className !== undefined) { if (!/^[A-Za-z0-9_-]+$/.test(data.className)) throw new Error('Mermaid TreeView: invalid class'); line += ` :::${data.className}`; }
     if (data.description) { if (/[\n\r]/.test(data.description)) throw new Error('Mermaid TreeView: descriptions are one line'); line += ` ## ${data.description.trim()}`; }

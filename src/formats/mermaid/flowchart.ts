@@ -514,7 +514,7 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
     }
 
     // Mermaid 13 embedded diagram, its body set aside by getFlowchartEmbeds
-    const embedMatch = line.match(/^mermaid\s+([A-Za-z0-9_]+)\s*(?:\[\s*("[^"\n]*"|[^\]\n]*?)\s*\])?\s*\{\}$/);
+    const embedMatch = line.match(/^mermaid\s+([A-Za-z0-9_][\w.-]*)\s*(?:\[\s*("[^"\n]*"|[^\]\n]*?)\s*\])?\s*\{\}$/);
     if (embedMatch && embedIndex < embeds.bodies.length) {
       const title = embedMatch[2];
       const node = ensureNode(embedMatch[1], title === undefined ? undefined : unescapeMermaidLabel(title.replace(/^"([\s\S]*)"$/, '$1')));
@@ -798,32 +798,58 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
  * their bodies, which are other diagram types, are never read as flowchart
  * statements. Each block becomes `mermaid id["Title"]{}` in `text`; `bodies`
  * holds the exact text between each block's braces, in source order.
+ *
+ * Like Mermaid, blocks are line-based: an opener ends its line (it may follow
+ * a `;`), and the block closes at the first line whose first non-blank
+ * character is `}`, outside `%%` comment lines and nested blocks.
  */
 function getFlowchartEmbeds(input: string): { text: string; bodies: string[] } {
   const bodies: string[] = [];
-  const opener = /^[ \t]*mermaid[ \t]+[A-Za-z0-9_]+[ \t]*(?:\[[ \t]*(?:"[^"\n]*"|[^\]\n]*?)[ \t]*\])?[ \t]*\{/gm;
-  let text = '';
-  let from = 0;
-  for (let match = opener.exec(input); match; match = opener.exec(input)) {
-    if (match.index < from) continue;
+  const lines = input.split('\n');
+  const output: string[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const opener = getEmbedOpener(lines[index]);
+    if (!opener) {
+      output.push(lines[index]);
+      continue;
+    }
     let depth = 1;
-    let quoted = false;
-    let index = match.index + match[0].length;
-    for (; index < input.length && depth > 0; index++) {
-      const char = input[index];
-      if (char === '"') quoted = !quoted;
-      else if (char === '\n') quoted = false;
-      else if (!quoted && char === '{') depth++;
-      else if (!quoted && char === '}') depth--;
+    let close = index + 1;
+    for (; close < lines.length; close++) {
+      if (getEmbedOpener(lines[close])) depth++;
+      else if (lines[close].trimStart().startsWith('}') && --depth === 0) break;
     }
     if (depth > 0) throw new Error('Mermaid flowchart: unclosed embedded diagram');
-    bodies.push(input.slice(match.index + match[0].length, index - 1));
-    text += `${input.slice(from, match.index + match[0].length)}}`;
-    from = index;
-    opener.lastIndex = index;
+    const closing = lines[close];
+    const brace = closing.indexOf('}');
+    if (closing.slice(brace + 1).trim()) {
+      throw new Error('Mermaid flowchart: an embedded diagram must end with `}` on its own line');
+    }
+    bodies.push([lines[index].slice(opener.length), ...lines.slice(index + 1, close), closing.slice(0, brace)].join('\n'));
+    output.push(`${opener}}`);
+    index = close;
   }
-  return { text: text + input.slice(from), bodies };
+  return { text: output.join('\n'), bodies };
 }
+
+/** Whether `body` written as `mermaid id{body}` reads back as exactly that body. */
+function isFlowchartEmbedBody(body: string): boolean {
+  if (/^\s*$/.test(body)) return false;
+  try {
+    const { text, bodies } = getFlowchartEmbeds(`mermaid x{${body}}`);
+    return text === 'mermaid x{}' && bodies.length === 1 && bodies[0] === body;
+  } catch {
+    return false;
+  }
+}
+
+/** The opener of an embedded diagram block (`[A; ]mermaid id["T"]{`) on this line, without trailing blanks. */
+function getEmbedOpener(line: string): string | undefined {
+  if (line.trimStart().startsWith('%%')) return undefined;
+  return line.match(EMBED_OPENER)?.[0];
+}
+
+const EMBED_OPENER = /^(?:[^;"%]*;)*\s*mermaid[ \t]+[A-Za-z0-9_][\w.-]*[ \t]*(?:\[[ \t]*(?:"[^"\n]*"|[^\]\n]*?)[ \t]*\])?[ \t]*\{(?=[ \t]*$)/;
 
 // --- Serializer ---
 
@@ -882,7 +908,7 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
       stack.push({ indent });
       for (const child of (childrenMap.get(node.id) ?? []).slice().reverse()) stack.push({ node: child, indent: indent + '    ' });
     } else if (node.data?.embed !== undefined) {
-      if (/^\s*$/.test(node.data.embed) || getFlowchartEmbeds(`mermaid x{${node.data.embed}}`).bodies[0] !== node.data.embed) {
+      if (!isFlowchartEmbedBody(node.data.embed)) {
         throw new Error('Mermaid flowchart: embedded diagram body must be a balanced, non-empty block');
       }
       lines.push(`${indent}mermaid ${mermaidId}${node.label ? `["${escapeMermaidLabel(node.label)}"]` : ''}{${node.data.embed}}`);

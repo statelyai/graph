@@ -108,6 +108,18 @@ describe('Mermaid agentflow', () => {
     expect(() => toMermaidAgentflow(graph)).toThrow(/Mermaid/);
   });
 
+  it('assigns flow and global membership the way Mermaid does', () => {
+    const parents = (source: string) => Object.fromEntries(fromMermaidAgentflow(source).nodes.map((node) => [node.id, [node.parentId, node.data.global ?? false]]));
+    // A top-level mention does not stop a later flow from owning the vertex.
+    expect(parents('agentflow\n  a --> b\n  flow f\n    a\n  end')).toMatchObject({ a: ['f', false], b: [null, false] });
+    // The first flow that mentions a vertex owns it.
+    expect(parents('agentflow\n  flow f1\n    b --> a\n  end\n  flow f2\n    a[Declared]\n  end')).toMatchObject({ a: ['f1', false] });
+    // A mention inside a global block makes the vertex global and flowless, before or after flows.
+    expect(parents('agentflow\n  flow f\n    a --> b\n  end\n  global\n    a\n  end')).toMatchObject({ a: [null, true], b: ['f', false] });
+    expect(parents('agentflow\n  global\n    a\n  end\n  flow f\n    a --> b\n  end')).toMatchObject({ a: [null, true], b: ['f', false] });
+    expect(parents('agentflow\n  flow f\n    global\n      a\n    end\n  end')).toMatchObject({ a: [null, true] });
+  });
+
   it('keeps unsupported agentflow source in documents', () => {
     const source = 'agentflow\n  a --> b\n  style a fill:red';
     const document = mermaidAgentflowDocumentConverter.from(source);
@@ -211,6 +223,20 @@ describe('Mermaid tree view', () => {
     expect(fromMermaidTreeView(text).nodes[0].label).toBe('a/b ## not a description');
   });
 
+  it('keeps a quoted directory slash inside the quotes', () => {
+    const graph = fromMermaidTreeView('treeView-beta\n  "my dir/"\n    "a/b"\n    "x/y/"\n      c');
+    expect(graph.nodes.map((node) => [node.id, node.label, node.data.directory ?? false])).toEqual([
+      ['my dir', 'my dir', true], ['my dir/a/b', 'a/b', false], ['my dir/x/y', 'x/y', true], ['my dir/x/y/c', 'c', false],
+    ]);
+    const text = toMermaidTreeView(graph);
+    expect(text).toContain('"x/y/"');
+    expect(text).toContain('"a/b"');
+    expect(fromMermaidTreeView(text)).toEqual(graph);
+    expect(() => fromMermaidTreeView('treeView-beta\n  "my dir"/')).toThrow(/inside/);
+    graph.nodes[1].label = 'trailing/';
+    expect(() => toMermaidTreeView(graph)).toThrow(/trailing slash/);
+  });
+
   it.each([
     ['box drawing', 'treeView-beta\n  ├── a'],
     ['accessibility', 'treeView-beta\n  accTitle: x'],
@@ -266,10 +292,23 @@ describe('Mermaid 13 flowchart additions', () => {
     expect(fromMermaidFlowchart(text)).toEqual(graph);
   });
 
+  it('finds embeds after `;` and with hyphenated ids, closing them line by line like Mermaid', () => {
+    const body = '\n    flowchart LR\n      %% a } in a comment\n      x["a}b"] --> y{dec}\n      mermaid inner{\n        pie\n      }\n  ';
+    const graph = fromMermaidFlowchart(`flowchart TD\n  A; mermaid build-step["Build"]{${body}}\n  A --> build-step`);
+    expect(graph.nodes.map((node) => [node.id, node.label, node.data.embed])).toEqual([
+      ['A', '', undefined], ['build-step', 'Build', body],
+    ]);
+    expect(graph.edges.map((edge) => [edge.sourceId, edge.targetId])).toEqual([['A', 'build-step']]);
+    expect(fromMermaidFlowchart(toMermaidFlowchart(graph))).toEqual(graph);
+    // Comment lines never open or close a block.
+    expect(fromMermaidFlowchart('flowchart TD\n  %% mermaid x{\n  A').nodes.map((node) => node.id)).toEqual(['A']);
+    expect(() => fromMermaidFlowchart('flowchart TD\n  mermaid c{\n    pie\n  } ; c --> D')).toThrow(/own line/);
+  });
+
   it('rejects unclosed or unbalanced embedded diagrams', () => {
     expect(() => fromMermaidFlowchart('flowchart TD\n  mermaid a{\n  pie')).toThrow(/unclosed embedded/);
     const graph = fromMermaidFlowchart('flowchart TD\n  mermaid a{\n  pie\n}');
-    graph.nodes[0].data.embed = '\n  pie }\n';
+    graph.nodes[0].data.embed = '\n  pie }';
     expect(() => toMermaidFlowchart(graph)).toThrow(/embedded diagram/);
     graph.nodes[0].data.embed = '  ';
     expect(() => toMermaidFlowchart(graph)).toThrow(/embedded diagram/);

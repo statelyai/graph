@@ -239,4 +239,29 @@ describe('Mermaid 13 flowchart additions', () => {
   expect(byKey(model.vertices, 'id', 'seq')).toMatchObject({ type: 'embed', text: 'Sequence 東京' });
   expect(model.vertices.map((vertex: any) => vertex.id)).toEqual(['A', 'seq']);
  });
+ it('embeds after `;`, hyphenated ids and comment braces match Mermaid', async () => {
+  const source = 'flowchart TD\nA; mermaid build-step["Build"]{\n  flowchart LR\n    %% a } here\n    x["a}b"] --> y\n}\nA --> build-step';
+  const graph = fromMermaidFlowchart(source);
+  const native = await getNativeMermaidModel(source);
+  expect(native.vertices.map((vertex: any) => [vertex.id, vertex.type ?? null])).toEqual([['A', null], ['build-step', 'embed']]);
+  expect(graph.nodes.map((node) => [node.id, node.data.embed !== undefined])).toEqual([['A', false], ['build-step', true]]);
+  // The writer escapes hyphenated ids, as it does for every flowchart node.
+  const model = await getNativeMermaidModel(toMermaidFlowchart(graph));
+  const embedId = model.vertices[1].id;
+  expect(model.vertices.map((vertex: any) => vertex.type ?? null)).toEqual([null, 'embed']);
+  expect(model.edges.map((edge: any) => [edge.start, edge.end])).toEqual([['A', embedId]]);
+ });
+ it('agentflow membership and quoted tree directories match Mermaid', async () => {
+  const flow = 'agentflow\n  a --> b\n  flow f1\n    c --> a\n  end\n  flow f2\n    a\n    global\n      d\n    end\n  end\n  flow f3\n    d --> e\n  end';
+  const native = await getNativeMermaidModel(flow);
+  const graph = fromMermaidAgentflow(flow);
+  const ours = Object.fromEntries(graph.nodes.filter((node) => node.data.kind !== 'flow').map((node) => [node.id, node.parentId ?? undefined]));
+  expect(Object.fromEntries(native.vertices.map((vertex: any) => [vertex.id, vertex.parent]))).toEqual(ours);
+  expect(native.globals).toEqual(graph.nodes.filter((node) => node.data.global).map((node) => node.id));
+  const roundTrip = await getNativeMermaidModel(toMermaidAgentflow(graph));
+  expect(Object.fromEntries(roundTrip.vertices.map((vertex: any) => [vertex.id, vertex.parent]))).toEqual(ours);
+  const tree = fromMermaidTreeView('treeView-beta\n  "my dir/"\n    "x/y/"\n      c');
+  const treeModel = await getNativeMermaidModel(toMermaidTreeView(tree));
+  expect(treeModel.roots.map((root: any) => [root.name, root.directory, root.children[0].name, root.children[0].directory])).toEqual([['my dir', true, 'x/y', true]]);
+ });
 });

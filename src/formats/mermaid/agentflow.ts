@@ -98,13 +98,18 @@ export function fromMermaidAgentflow(input: string): MermaidAgentflowGraph {
     if (RESERVED.has(vertex.id)) throw new Error(`Mermaid Agentflow: reserved id ${vertex.id}`);
     let node = nodes.get(vertex.id);
     if (!node) {
-      node = { type: 'node', id: vertex.id, parentId: getParent(), initialNodeId: null, label: null, data: { kind: 'task', ...(stack.some((entry) => entry.kind === 'global') && { global: true as const }) } };
+      node = { type: 'node', id: vertex.id, parentId: null, initialNodeId: null, label: null, data: { kind: 'task' } };
       nodes.set(vertex.id, node);
     }
     if (node.data.kind === 'flow' || node.data.kind === 'connector') {
       if (vertex.kind || vertex.label !== undefined) throw new Error(`Mermaid Agentflow: ${node.data.kind} ${vertex.id} cannot take a shape`);
       return node;
     }
+    // Like Mermaid: any mention inside a global block makes the vertex global (and
+    // flowless); otherwise the first flow that mentions it owns it, wherever it
+    // was mentioned first.
+    if (stack.some((entry) => entry.kind === 'global')) { node.data.global = true; node.parentId = null; }
+    else if (!node.data.global && node.parentId === null) node.parentId = getParent();
     if (vertex.kind) node.data.kind = vertex.kind;
     if (vertex.label !== undefined) node.label = vertex.label;
     return node;
