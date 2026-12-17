@@ -38,6 +38,24 @@
       "documentation": "https://mermaid.js.org/syntax/usecase.html",
       "source": "usecase-beta\nactor User(\"User\")\nsystemBoundary app[\"App\"]\nLogin(\"Login\")\nManage[\"Manage\"]\nend\nUser --> Login\nManage ..> : include Login",
       "sha256": "388119ee419677c59b5e700ec60c6b44fba20b4125b365b9be507c69ac23ed39"
+    },
+    {
+      "format": "agentflow",
+      "documentation": "https://www.npmjs.com/package/@mermaid-js/diagram-agentflow",
+      "source": "agentflow LR\n  flow research[Research]\n    q@{ shape: input, label: \"Question 東京\" }\n    s[[Search]]\n    d{Enough?}\n  end\n  connector out\n  r@{ shape: refdoc, label: \"Report\" }\n  act{{Publish}}\n  global\n    g[Guard]\n  end\n  q --> s --> d\n  d -->|yes| r\n  d --x q\n  r -.- out\n  r --> act",
+      "sha256": "4e98079373fa8afb9afc4e35e91da3e2c25ea5266b5ec3b618dfea7adfb9cd0f"
+    },
+    {
+      "format": "kanban",
+      "documentation": "https://www.npmjs.com/package/@mermaid-js/diagram-kanban",
+      "source": "kanban\n  todo[Todo]\n    t1[Write spec 東京]@{ ticket: MC-1, assigned: david, priority: \"Very High\" }\n    [Loose card]\n  done[Done]\n    t2[Ship it]",
+      "sha256": "184ce52fb7cbb58c40d07c9f492ba1858bb2d9f46702210f19fbd7b94e5c8920"
+    },
+    {
+      "format": "treeview",
+      "documentation": "https://www.npmjs.com/package/@mermaid-js/diagram-treeview",
+      "source": "treeView-beta\n  title Repo\n  src/\n    index.ts ## entry point\n    lib/ icon(folder)\n      util.ts icon(logos:typescript) :::highlight\n  \"my notes.md\"",
+      "sha256": "c7a97034a8521a070c54b243f26cd4aa1b3285d93090fca65db546f92ef58fff"
     }
   ]
 }

@@ -176,3 +176,10 @@ export const mermaidUseCaseDocumentConverter = createGraphDocumentConverter({
 });
 export const mermaidSankeyDocumentConverter = createGraphDocumentConverter({ format: 'mermaid/sankey', codec: { from: fromMermaidSankey, to: toMermaidSankey } });
 export const mermaidGitGraphDocumentConverter = createGraphDocumentConverter({ format: 'mermaid/gitgraph', codec: { from: fromMermaidGitGraph, to: toMermaidGitGraph } });
+
+import { fromMermaidAgentflow, toMermaidAgentflow } from './agentflow';
+import { fromMermaidKanban, toMermaidKanban } from './kanban';
+import { fromMermaidTreeView, toMermaidTreeView } from './tree-view';
+export const mermaidAgentflowDocumentConverter = createGraphDocumentConverter({ format: 'mermaid/agentflow', codec: { from: fromMermaidAgentflow, to: toMermaidAgentflow } });
+export const mermaidKanbanDocumentConverter = createGraphDocumentConverter({ format: 'mermaid/kanban', codec: { from: fromMermaidKanban, to: toMermaidKanban } });
+export const mermaidTreeViewDocumentConverter = createGraphDocumentConverter({ format: 'mermaid/treeview', codec: { from: fromMermaidTreeView, to: toMermaidTreeView } });

@@ -49,6 +49,12 @@ export interface FlowchartNodeData {
   direction?: 'up' | 'down' | 'left' | 'right';
   /** Structured `click` interaction, preserved round-trip. */
   click?: FlowchartClick;
+  /**
+   * Body of a Mermaid 13 embedded diagram (`mermaid id["Title"]{ … }`): the
+   * exact text between its braces, re-emitted verbatim. The node's label is
+   * the title.
+   */
+  embed?: string;
 }
 
 export interface FlowchartEdgeData {
@@ -79,6 +85,11 @@ export interface FlowchartGraphData extends MermaidSourceData {
    * JSON-serializable; parsed by {@link stripDirectives}.
    */
   init?: Record<string, any>;
+  /**
+   * Written with the `swimlane-beta` (or `swimlane`) header: flowchart syntax
+   * whose top-level subgraphs are drawn as lanes.
+   */
+  swimlane?: true;
 }
 
 export type MermaidFlowchartGraph = Graph<FlowchartNodeData, FlowchartEdgeData, FlowchartGraphData>;
@@ -424,19 +435,22 @@ function parseClick(rest: string): FlowchartClick | undefined {
  */
 export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
   validateInput(input, 'Mermaid flowchart');
-  const prepared = prepareLines(input);
+  const embeds = getFlowchartEmbeds(input);
+  const prepared = prepareLines(embeds.text);
   const { lines, directives } = prepared;
   let source = prepared.source;
 
   // Parse header
   const header = lines[0]?.trim();
-  const headerMatch = header?.match(/^(graph|flowchart)\s+(TD|TB|BT|LR|RL)\s*$/);
-  if (!headerMatch) {
+  const headerMatch = header?.match(/^(?:(graph|flowchart)\s+|(swimlane(?:-beta)?)(?:\s+|$))(TD|TB|BT|LR|RL)?\s*$/);
+  if (!headerMatch || (headerMatch[1] && !headerMatch[3])) {
     throw new Error(
       'Mermaid flowchart: expected "graph <direction>" or "flowchart <direction>" header',
     );
   }
-  const direction = MERMAID_TO_DIRECTION[headerMatch[2]] ?? 'down';
+  const swimlane = headerMatch[2] !== undefined;
+  const direction = MERMAID_TO_DIRECTION[headerMatch[3] ?? 'TB'] ?? 'down';
+  let embedIndex = 0;
 
   const nodeMap = new Map<string, FlowchartNode>();
   const edges: FlowchartEdge[] = [];
@@ -497,6 +511,15 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
         edgeProperties.set(propertyMatch[1], { ...edgeProperties.get(propertyMatch[1]), ...properties });
         continue;
       }
+    }
+
+    // Mermaid 13 embedded diagram, its body set aside by getFlowchartEmbeds
+    const embedMatch = line.match(/^mermaid\s+([A-Za-z0-9_]+)\s*(?:\[\s*("[^"\n]*"|[^\]\n]*?)\s*\])?\s*\{\}$/);
+    if (embedMatch && embedIndex < embeds.bodies.length) {
+      const title = embedMatch[2];
+      const node = ensureNode(embedMatch[1], title === undefined ? undefined : unescapeMermaidLabel(title.replace(/^"([\s\S]*)"$/, '$1')));
+      node.data.embed = embeds.bodies[embedIndex++];
+      continue;
     }
 
     // subgraph
@@ -758,6 +781,7 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
     edges: decodedEdges,
     data: {
       diagramType: 'flowchart',
+      ...(swimlane && { swimlane: true as const }),
       ...(source && { source }),
       ...(Object.keys(classDefs).length > 0 && { classDefs }),
       ...(defaultLinkStyle && { defaultLinkStyle }),
@@ -765,6 +789,40 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
     },
     direction,
   };
+}
+
+// --- Embedded diagrams ---
+
+/**
+ * Sets aside Mermaid 13 embedded diagrams (`mermaid id["Title"]{ … }`) so
+ * their bodies, which are other diagram types, are never read as flowchart
+ * statements. Each block becomes `mermaid id["Title"]{}` in `text`; `bodies`
+ * holds the exact text between each block's braces, in source order.
+ */
+function getFlowchartEmbeds(input: string): { text: string; bodies: string[] } {
+  const bodies: string[] = [];
+  const opener = /^[ \t]*mermaid[ \t]+[A-Za-z0-9_]+[ \t]*(?:\[[ \t]*(?:"[^"\n]*"|[^\]\n]*?)[ \t]*\])?[ \t]*\{/gm;
+  let text = '';
+  let from = 0;
+  for (let match = opener.exec(input); match; match = opener.exec(input)) {
+    if (match.index < from) continue;
+    let depth = 1;
+    let quoted = false;
+    let index = match.index + match[0].length;
+    for (; index < input.length && depth > 0; index++) {
+      const char = input[index];
+      if (char === '"') quoted = !quoted;
+      else if (char === '\n') quoted = false;
+      else if (!quoted && char === '{') depth++;
+      else if (!quoted && char === '}') depth--;
+    }
+    if (depth > 0) throw new Error('Mermaid flowchart: unclosed embedded diagram');
+    bodies.push(input.slice(match.index + match[0].length, index - 1));
+    text += `${input.slice(from, match.index + match[0].length)}}`;
+    from = index;
+    opener.lastIndex = index;
+  }
+  return { text: text + input.slice(from), bodies };
 }
 
 // --- Serializer ---
@@ -784,7 +842,7 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
   // Preserved %%{init}%% directives re-emitted at the very top.
   const initLine = directiveToString('init', gd?.init);
   if (initLine) lines.push(initLine);
-  lines.push(`flowchart ${dir}`);
+  lines.push(`${gd?.swimlane ? 'swimlane-beta' : 'flowchart'} ${dir}`);
 
   // Emit classDefs
   if (gd?.classDefs) {
@@ -823,6 +881,11 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
       if (node.data?.direction) lines.push(`${indent}    direction ${DIRECTION_TO_MERMAID[node.data.direction] ?? 'TD'}`);
       stack.push({ indent });
       for (const child of (childrenMap.get(node.id) ?? []).slice().reverse()) stack.push({ node: child, indent: indent + '    ' });
+    } else if (node.data?.embed !== undefined) {
+      if (/^\s*$/.test(node.data.embed) || getFlowchartEmbeds(`mermaid x{${node.data.embed}}`).bodies[0] !== node.data.embed) {
+        throw new Error('Mermaid flowchart: embedded diagram body must be a balanced, non-empty block');
+      }
+      lines.push(`${indent}mermaid ${mermaidId}${node.label ? `["${escapeMermaidLabel(node.label)}"]` : ''}{${node.data.embed}}`);
     } else {
       const shape = node.shape ?? 'rectangle';
       if (node.data?.properties || !SHAPE_TO_BRACKETS[shape]) {

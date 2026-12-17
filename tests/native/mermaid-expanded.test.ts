@@ -7,6 +7,10 @@ import { fromMermaidSankey, toMermaidSankey } from '../../src/formats/mermaid/sa
 import { fromMermaidGitGraph, toMermaidGitGraph } from '../../src/formats/mermaid/git-graph';
 import { fromMermaidC4, toMermaidC4 } from '../../src/formats/mermaid/c4';
 import { fromMermaidUseCase, toMermaidUseCase } from '../../src/formats/mermaid/use-case';
+import { fromMermaidAgentflow, toMermaidAgentflow } from '../../src/formats/mermaid/agentflow';
+import { fromMermaidKanban, toMermaidKanban } from '../../src/formats/mermaid/kanban';
+import { fromMermaidTreeView, toMermaidTreeView } from '../../src/formats/mermaid/tree-view';
+import { fromMermaidFlowchart, toMermaidFlowchart } from '../../src/formats/mermaid/flowchart';
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
 import corpus from './fixtures/mermaid-expanded.json';
 import { getNativeMermaidModel, getNativeMermaidPackageDirectory, getNativeMermaidSemantics, getNativeMermaidText } from './mermaid-decoder';
@@ -14,7 +18,9 @@ import packageJSON from '../../package.json';
 const fixtures = Object.fromEntries(corpus.fixtures.map(({ format, source }) => [format, source]));
 const codecs: Record<string, { from: (source: string) => any; to: (graph: any) => string }> = {
  architecture: { from: fromMermaidArchitecture, to: toMermaidArchitecture }, requirement: { from: fromMermaidRequirement, to: toMermaidRequirement }, sankey: { from: fromMermaidSankey, to: toMermaidSankey }, git: { from: fromMermaidGitGraph, to: toMermaidGitGraph }, c4: { from: fromMermaidC4, to: toMermaidC4 }, usecase: { from: fromMermaidUseCase, to: toMermaidUseCase },
+ agentflow: { from: fromMermaidAgentflow, to: toMermaidAgentflow }, kanban: { from: fromMermaidKanban, to: toMermaidKanban }, treeview: { from: fromMermaidTreeView, to: toMermaidTreeView },
 };
+const getTreeViewSummary = (nodes: any[]): any[] => nodes.map((node) => [node.name, node.directory, node.depth, node.icon, node.cssClass, node.description, getTreeViewSummary(node.children)]);
 function getNativeSummary(kind: string, model: any): any {
  switch (kind) {
   case 'architecture': return getNativeMermaidSemantics({ groups: model.groups, services: model.services, junctions: model.junctions, edges: model.edges });
@@ -23,13 +29,22 @@ function getNativeSummary(kind: string, model: any): any {
   case 'git': return { commits: model.commits.map((commit: any) => [commit.id, commit.branch, commit.parents, commit.type, commit.tags]), branches: model.branches.map((branch: any) => branch.name) };
   case 'c4': return getNativeMermaidSemantics({ type: model.c4Type, elements: model.elements, boundaries: model.boundaries, relations: model.relations });
   case 'usecase': return getNativeMermaidSemantics({ actors: model.actors, usecases: model.useCases, boundaries: model.boundaries, relations: model.relationships });
+  case 'agentflow': return {
+   direction: model.direction,
+   vertices: model.vertices.map((vertex: any) => [vertex.id, getNativeMermaidText(vertex.text), vertex.kind, vertex.parent ?? null]),
+   edges: model.edges.map((edge: any) => [edge.start, edge.end, getNativeMermaidText(edge.text), edge.semantic]),
+   flows: model.flows.map((flow: any) => [flow.id, getNativeMermaidText(flow.title), flow.parent ?? null]),
+   connectors: model.connectors, globals: model.globals,
+  };
+  case 'kanban': return model.items.map((item: any) => [item.id, getNativeMermaidText(item.label), item.isColumn, item.parentId ?? null, item.ticket, item.assigned, item.priority]);
+  case 'treeview': return { title: model.title, roots: getTreeViewSummary(model.roots) };
  }
 }
 const byKey = (entries: any[], key: string, value: string) => entries.find((entry) => entry[key] === value);
 describe('Mermaid 13 expanded native grammar and models', () => {
  it('pins official-profile provenance to the installed independent oracle', () => {
   expect(corpus.oracle).toBe(`mermaid@${packageJSON.devDependencies.mermaid}`);
-  expect(corpus.fixtures).toHaveLength(6);
+  expect(corpus.fixtures).toHaveLength(9);
  });
  it.each(Object.entries(fixtures))('%s accepts authored/emitted source and preserves native semantics', async (kind, source) => {
   const baseline = getNativeSummary(kind, await getNativeMermaidModel(source));
@@ -43,6 +58,9 @@ describe('Mermaid 13 expanded native grammar and models', () => {
    case 'git': expect(byKey(model.commits, 'id', 'm')).toMatchObject({ branch: 'main', parents: ['c', 'b'], type: 'MERGE' }); break;
    case 'c4': expect(byKey(model.elements, 'alias', 'db')).toMatchObject({ alias: 'db', label: 'Store', techn: 'SQL' }); break;
    case 'usecase': expect(byKey(model.actors, 'id', 'User')).toMatchObject({ label: 'User' }); expect(byKey(model.useCases, 'id', 'Login')).toMatchObject({ parentId: 'app' }); expect(model.relationships[1]).toMatchObject({ type: 'include', source: 'Manage', target: 'Login' }); break;
+   case 'agentflow': expect(byKey(model.vertices, 'id', 'q')).toMatchObject({ kind: 'input', parent: 'research' }); expect(byKey(model.vertices, 'id', 'r')).toMatchObject({ kind: 'refdoc' }); expect(model.edges.map((edge: any) => edge.semantic)).toEqual(['sequence', 'sequence', 'sequence', 'failure', 'reference', 'sequence']); expect(model.connectors).toEqual(['out']); expect(model.globals).toEqual(['g']); break;
+   case 'kanban': expect(byKey(model.items, 'id', 't1')).toMatchObject({ parentId: 'todo', ticket: 'MC-1', assigned: 'david', priority: 'Very High' }); expect(byKey(model.items, 'id', 'Loose card')).toMatchObject({ parentId: 'todo', isColumn: false }); break;
+   case 'treeview': expect(model.title).toBe('Repo'); expect(model.roots[0].children[1]).toMatchObject({ name: 'lib', directory: true, icon: 'folder' }); expect(model.roots[0].children[1].children[0]).toMatchObject({ name: 'util.ts', cssClass: 'highlight', icon: 'logos:typescript' }); break;
   }
  });
 });
@@ -198,4 +216,27 @@ it('C4 native reverse relation uses the start marker and canonical reverse Graph
  const layout = readFileSync(join(getNativeMermaidPackageDirectory('@mermaid-js/diagram-c4'), 'dist/layout/layout.js'), 'utf8');
  expect(layout).toMatch(/const startArrow = rel\.kind === 'birel' \|\| rel\.kind === 'rel_b';/);
  expect(layout).toMatch(/const endArrow = rel\.kind !== 'rel_b';/);
+});
+
+describe('Mermaid 13 flowchart additions', () => {
+ it('swimlane-beta keeps its header, lanes and links', async () => {
+  const source = 'swimlane-beta LR\nsubgraph Sales\nA[Order]\nend\nsubgraph Ops\nB[Ship]\nend\nA --> B';
+  const graph = fromMermaidFlowchart(source);
+  expect(graph.data.swimlane).toBe(true);
+  const model = await getNativeMermaidModel(toMermaidFlowchart(graph));
+  expect(model.swimlane).toBe(true);
+  expect(model.subgraphs.map((lane: any) => [lane.id, lane.nodes])).toEqual([['Sales', ['A']], ['Ops', ['B']]]);
+  expect(model.edges.map((edge: any) => [edge.start, edge.end])).toEqual([['A', 'B']]);
+ });
+ it('embedded diagrams stay verbatim and remain embedded nodes', async () => {
+  const body = '\n  sequenceDiagram\n    %% kept\n    Alice->>Bob: Hi {x}\n';
+  const source = `flowchart TD\nA --> seq\nmermaid seq["Sequence 東京"]{${body}}`;
+  const graph = fromMermaidFlowchart(source);
+  expect(graph.nodes.find((node) => node.id === 'seq')).toMatchObject({ label: 'Sequence 東京', data: { embed: body } });
+  const output = toMermaidFlowchart(graph);
+  expect(output).toContain(`{${body}}`);
+  const model = await getNativeMermaidModel(output);
+  expect(byKey(model.vertices, 'id', 'seq')).toMatchObject({ type: 'embed', text: 'Sequence 東京' });
+  expect(model.vertices.map((vertex: any) => vertex.id)).toEqual(['A', 'seq']);
+ });
 });
