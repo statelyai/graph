@@ -370,9 +370,9 @@ native mapping exists. See [document API](../document/README.md).
 
 <!-- native Mermaid profile oracle from tests/native/mermaid.test.ts and package.json#devDependencies -->
 
-The Node 24 native suite uses pinned Mermaid 12.1.0 to parse external fixtures
-and emitted output for all fourteen scoped dialects. Selected native database
-assertions cover labels, shapes, relationships, participant/note order and
+The Node 24 native suite uses pinned Mermaid 13.0.0 to parse external fixtures
+and emitted output for all fourteen scoped dialects. Selected native model
+assertions (each diagram plugin's parsed model from `mermaid.prepare()`) cover labels, shapes, relationships, participant/note order and
 hierarchy. Output uses native numeric entities for literal backslashes; raw
 native backslash counts are preserved on import. Class multiplicities use
 native placement, and nested state transitions remain inside their common

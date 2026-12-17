@@ -30,12 +30,12 @@ language coverage.
 
 | Oracle | Version | Scope |
 | --- | --- | --- |
-| Mermaid | 12.1.0 | Native syntax parsers and diagram databases |
+| Mermaid | 13.0.0 | Native syntax parsers, diagram models and entity decoding |
 | @terrastruct/d2 | 0.1.33 | Portable WASM compiler and compiled graph/diagram |
 | Ajv | 8.20.0 | Pinned JSON schemas |
 | ajv-draft-04 | 1.0.0 | Official draft-04 compatibility |
 | xmllint-wasm | 5.3.0 | libxml2 XSD validation |
-| jsdom | 30.1.2 | Browser DOM for Mermaid parsing/entity decoding |
+| jsdom | 30.1.2 | Browser DOM for the Mermaid test environment |
 | csv-parse | 7.0.3 | Exact external/emitted CSV and TSV cells |
 | @maxgraph/core | 0.25.0 | Legacy mxGraph XML model import compatibility |
 | NetworkX (Python) | 3.7 | Native node-link JSON and GML readers/writers |
