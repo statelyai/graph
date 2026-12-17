@@ -20,7 +20,7 @@ Graph fields still lack a complete native encoding.
 For the original eight codecs, unknown statements retained in `source.unknownStatements` are available for
 inspection, not silently treated as supported graph semantics. These codecs
 remain synchronous and dependency-free; frontmatter retention does not imply
-general YAML configuration evaluation. GitGraph interprets its scalar `mainBranchName` configuration; other frontmatter remains opaque. The six additional profiles reject unsupported grammar instead of creating misleading nodes; their document converters retain the unprojectable source with diagnostics.
+general YAML configuration evaluation. GitGraph interprets its scalar `mainBranchName` configuration; other frontmatter remains opaque. The additional profiles (including Mermaid 13's agentflow, kanban and treeView-beta) reject unsupported grammar instead of creating misleading nodes; their document converters retain the unprojectable source with diagnostics.
 
 ## Resources
 
@@ -56,6 +56,10 @@ import {
   fromMermaidGitGraph, toMermaidGitGraph, mermaidGitGraphConverter,
   fromMermaidC4, toMermaidC4, mermaidC4Converter,
   fromMermaidUseCase, toMermaidUseCase, mermaidUseCaseConverter,
+  // Mermaid 13 profiles
+  fromMermaidAgentflow, toMermaidAgentflow, mermaidAgentflowConverter,
+  fromMermaidKanban, toMermaidKanban, mermaidKanbanConverter,
+  fromMermaidTreeView, toMermaidTreeView, mermaidTreeViewConverter,
   // Exact native document retention with strict editing policies
   mermaidFlowchartDocumentConverter, mermaidSequenceDocumentConverter,
   mermaidStateDocumentConverter, mermaidClassDocumentConverter,
@@ -64,6 +68,8 @@ import {
   mermaidArchitectureDocumentConverter, mermaidRequirementDocumentConverter,
   mermaidSankeyDocumentConverter, mermaidGitGraphDocumentConverter,
   mermaidC4DocumentConverter, mermaidUseCaseDocumentConverter,
+  mermaidAgentflowDocumentConverter, mermaidKanbanDocumentConverter,
+  mermaidTreeViewDocumentConverter,
 } from '@statelyai/graph/mermaid';
 ```
 
@@ -151,11 +157,17 @@ const mermaid = toMermaidFlowchart(graph);
 <!-- public type fields from src/formats/mermaid/flowchart.ts -->
 
 **Types:** `FlowchartNodeData` (`classes`, deprecated `link`, `tooltip`,
-`direction`, `click`, `properties`), `FlowchartClick` (`kind`, `target`, `tooltip`,
+`direction`, `click`, `properties`, `embed`), `FlowchartClick` (`kind`, `target`, `tooltip`,
 `linkTarget`, `explicitCall`), `FlowchartEdgeData` (`stroke`, `arrowType`,
 `endMarker`, `startMarker`, `bidirectional`, `linkStyle`, `properties`,
 `explicitId`, `arrowToken`),
-`FlowchartGraphData` (`diagramType`, `classDefs`, `defaultLinkStyle`, `init`)
+`FlowchartGraphData` (`diagramType`, `classDefs`, `defaultLinkStyle`, `init`, `swimlane`)
+
+Mermaid 13 additions: a `swimlane-beta` (or `swimlane`) header reads as a
+flowchart with `graph.data.swimlane: true`, written back with the same header;
+its subgraphs are the lanes. An embedded diagram (`mermaid id["Title"]{ … }`)
+becomes a node labeled with its title whose `data.embed` holds the exact text
+between the braces, written back verbatim.
 
 Expanded shapes and image/icon properties retain their property maps. Canonical
 labels/shapes/modes and live stroke edits take precedence during emission.
@@ -387,7 +399,7 @@ unsupported mode edits; explicit regeneration reports differing Graph fields.
 
 ## Additional native graph profiles
 
-<!-- scoped dialect mappings and exported types from src/formats/mermaid/architecture.ts, requirement.ts, sankey.ts, git-graph.ts, c4.ts and use-case.ts -->
+<!-- scoped dialect mappings and exported types from src/formats/mermaid/architecture.ts, requirement.ts, sankey.ts, git-graph.ts, c4.ts, use-case.ts, agentflow.ts, kanban.ts and tree-view.ts -->
 
 | Profile | Graph mapping | Explicit limits |
 | --- | --- | --- |
@@ -396,6 +408,9 @@ unsupported mode edits; explicit regeneration reports differing Graph fields.
 | Sankey | Inferred name identities and numeric edge weights; parallels and zero weights | Mermaid12.1's native lexer accepts printable ASCII only and trims outer name whitespace even in quotes. Unicode, isolated nodes, ports and incompatible modes reject. Missing export weights default to 1, configurable through `defaultWeight`. |
 | GitGraph | Ordered actions and child-to-parent commit DAG; merges and cherry-picks retain both parents | Requires `graph.data.actions`; arbitrary DAGs and inconsistent action/DAG edits reject. Anonymous commit IDs normalize. `mainBranch` controls native configuration and inherited main-branch references. Commit display identity cannot have an independent label. |
 | C4 | Context/Container/Component/Dynamic/Deployment typed macros, boundaries, descriptions, technologies and positional/named relation arguments | Scoped supported macro list; renderer update/layout macros and executable external DSL reject. Native optional arguments and Graph field presence remain distinct. |
+| Agentflow | Mermaid 13 task/tool/input/decision/refdoc/action vertices as `data.kind`, connectors, `flow … end` containers as parent nodes, `global … end` vertices (`data.global`), `-->`/`--x`/`-.-` links as sequence/failure/reference (`-.-` is undirected) | Styles, classes, clicks, collapsed views, other `@{ … }` keys and removed shapes reject. Links connect vertices, not flows. |
+| Kanban | Columns as top-level nodes, cards as their children; `@{ ticket, assigned, priority }` card data; id-less `[text]` items take their text as ID | Boards have no links; cards cannot nest. Icons, classes and other item data reject. |
+| TreeView | Mermaid 13 `treeView-beta` rows as a tree: path IDs (`src/lib/util.ts`), name labels, `directory`, `icon`, `className`, `description`, diagram `title` | Box-drawn input and accessibility statements reject. Names with quotes or line breaks cannot be written. |
 | UseCase | Actors/variants, one-level boundaries, include/extend/generalization, association markers/length, stereotypes, notes, JSON tables and selected styles/classes | Anonymous notes normalize after regular nodes/edges; JSON property spelling/order is source-only. Multiline Markdown/accessibility grammar is outside this parser profile. Note and relationship topology must agree. |
 
 Bare Graph serialization still lacks a complete encoding for arbitrary user data,
@@ -408,7 +423,7 @@ comments, unknown syntax and metadata.
 
 <!-- expanded document policies from src/formats/mermaid/document.ts -->
 
-All six `*DocumentConverter` registrations preserve exact no-op source after JSON
+All nine `*DocumentConverter` registrations preserve exact no-op source after JSON
 persistence, including unprojectable syntax with `graph: null`. Architecture
 standalone declaration labels, Requirement body text, C4 declaration labels and
 UseCase actor/case/boundary declaration labels have verified text-span patches.
