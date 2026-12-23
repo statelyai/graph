@@ -21,14 +21,39 @@ import { toNodeConfig, toEdgeConfig } from './config';
 
 // Internal helpers
 
-/** Shallow-compare two values, returning true if they differ. */
+/** Deep structural compare for JSON-serializable values; returns true if they differ. */
 function differs(a: unknown, b: unknown): boolean {
   if (a === b) return false;
   if (a == null || b == null) return a !== b;
-  if (typeof a === 'object' && typeof b === 'object') {
-    return JSON.stringify(a) !== JSON.stringify(b);
+  if (typeof a !== 'object' || typeof b !== 'object') return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return true;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (differs(a[i], b[i])) return true;
+    }
+    return false;
   }
-  return true;
+  const aRec = a as Record<string, unknown>;
+  const bRec = b as Record<string, unknown>;
+  const aKeys = Object.keys(aRec);
+  const bKeys = Object.keys(bRec);
+  let aDefined = 0;
+  for (let i = 0; i < aKeys.length; i++) {
+    const k = aKeys[i];
+    const av = aRec[k];
+    if (av === undefined) continue;
+    aDefined++;
+    if (!Object.prototype.hasOwnProperty.call(bRec, k) || differs(av, bRec[k])) {
+      return true;
+    }
+  }
+  let bDefined = 0;
+  for (let i = 0; i < bKeys.length; i++) {
+    if (bRec[bKeys[i]] !== undefined) bDefined++;
+  }
+  return aDefined !== bDefined;
 }
 
 const NODE_COMPARE_KEYS = [
@@ -82,71 +107,146 @@ const EDGE_COMPARE_KEYS = [
  * // diff.nodes.updated → [{ id: 'n1', old: { label: '' }, new: { label: 'hello' } }]
  * ```
  */
-export function getDiff<N, E>(a: Graph<N, E>, b: Graph<N, E>): GraphDiff<N, E> {
-  const aNodeMap = new Map(a.nodes.map((n) => [n.id, n]));
-  const bNodeMap = new Map(b.nodes.map((n) => [n.id, n]));
-  const aEdgeMap = new Map(a.edges.map((e) => [e.id, e]));
-  const bEdgeMap = new Map(b.edges.map((e) => [e.id, e]));
+function compareNodePair<N>(
+  nodeA: GraphNode<N>,
+  nodeB: GraphNode<N>,
+  updated: GraphDiff<N, any>['nodes']['updated'],
+): void {
+  if (nodeA === nodeB) return;
+  let oldPartial: Partial<GraphNode<N>> | undefined;
+  let newPartial: Partial<GraphNode<N>> | undefined;
+  for (let i = 0; i < NODE_COMPARE_KEYS.length; i++) {
+    const key = NODE_COMPARE_KEYS[i];
+    // Normalize absent → null so diffs stay JSON-serializable and a
+    // removed optional field round-trips through patches (null unsets).
+    const oldValue = (nodeA as any)[key] ?? null;
+    const newValue = (nodeB as any)[key] ?? null;
+    if (differs(oldValue, newValue)) {
+      if (!oldPartial) {
+        oldPartial = {};
+        newPartial = {};
+      }
+      (oldPartial as any)[key] = oldValue;
+      (newPartial as any)[key] = newValue;
+    }
+  }
+  if (oldPartial) {
+    updated.push({ id: nodeB.id, old: oldPartial, new: newPartial! });
+  }
+}
 
+function compareEdgePair<E>(
+  edgeA: GraphEdge<E>,
+  edgeB: GraphEdge<E>,
+  updated: GraphDiff<any, E>['edges']['updated'],
+): void {
+  if (edgeA === edgeB) return;
+  let oldPartial: Partial<GraphEdge<E>> | undefined;
+  let newPartial: Partial<GraphEdge<E>> | undefined;
+  for (let i = 0; i < EDGE_COMPARE_KEYS.length; i++) {
+    const key = EDGE_COMPARE_KEYS[i];
+    // Normalize absent → null (see node comparison above)
+    const oldValue = (edgeA as any)[key] ?? null;
+    const newValue = (edgeB as any)[key] ?? null;
+    if (differs(oldValue, newValue)) {
+      if (!oldPartial) {
+        oldPartial = {};
+        newPartial = {};
+      }
+      (oldPartial as any)[key] = oldValue;
+      (newPartial as any)[key] = newValue;
+    }
+  }
+  if (oldPartial) {
+    updated.push({ id: edgeB.id, old: oldPartial, new: newPartial! });
+  }
+}
+
+export function getDiff<N, E>(a: Graph<N, E>, b: Graph<N, E>): GraphDiff<N, E> {
   const diff: GraphDiff<N, E> = {
     nodes: { added: [], removed: [], updated: [] },
     edges: { added: [], removed: [], updated: [] },
   };
+  if (a === b) return diff;
 
-  // Nodes
-  for (const [id, nodeB] of bNodeMap) {
-    const nodeA = aNodeMap.get(id);
-    if (!nodeA) {
-      diff.nodes.added.push(toNodeConfig(nodeB));
-    } else {
-      const oldPartial: Partial<GraphNode<N>> = {};
-      const newPartial: Partial<GraphNode<N>> = {};
-      for (const key of NODE_COMPARE_KEYS) {
-        // Normalize absent → null so diffs stay JSON-serializable and a
-        // removed optional field round-trips through patches (null unsets).
-        const oldValue = (nodeA as any)[key] ?? null;
-        const newValue = (nodeB as any)[key] ?? null;
-        if (differs(oldValue, newValue)) {
-          (oldPartial as any)[key] = oldValue;
-          (newPartial as any)[key] = newValue;
+  // Nodes — skip completely on shared array reference, or fast-scan when
+  // lengths and positional IDs match (zero Map allocations for structural updates).
+  if (a.nodes !== b.nodes) {
+    let samePositions = a.nodes.length === b.nodes.length;
+    if (samePositions) {
+      for (let i = 0; i < a.nodes.length; i++) {
+        if (a.nodes[i].id !== b.nodes[i].id) {
+          samePositions = false;
+          break;
         }
       }
-      if (Object.keys(oldPartial).length > 0) {
-        diff.nodes.updated.push({ id, old: oldPartial, new: newPartial });
-      }
     }
-  }
-  for (const [id, nodeA] of aNodeMap) {
-    if (!bNodeMap.has(id)) {
-      diff.nodes.removed.push(toNodeConfig(nodeA));
+    if (samePositions) {
+      for (let i = 0; i < a.nodes.length; i++) {
+        compareNodePair(a.nodes[i], b.nodes[i], diff.nodes.updated);
+      }
+    } else {
+      const aNodeMap = new Map<string, GraphNode<N>>();
+      for (let i = 0; i < a.nodes.length; i++) {
+        aNodeMap.set(a.nodes[i].id, a.nodes[i]);
+      }
+      const bNodeIds = new Set<string>();
+      for (let i = 0; i < b.nodes.length; i++) {
+        const nodeB = b.nodes[i];
+        bNodeIds.add(nodeB.id);
+        const nodeA = aNodeMap.get(nodeB.id);
+        if (!nodeA) {
+          diff.nodes.added.push(toNodeConfig(nodeB));
+        } else {
+          compareNodePair(nodeA, nodeB, diff.nodes.updated);
+        }
+      }
+      for (let i = 0; i < a.nodes.length; i++) {
+        const nodeA = a.nodes[i];
+        if (!bNodeIds.has(nodeA.id)) {
+          diff.nodes.removed.push(toNodeConfig(nodeA));
+        }
+      }
     }
   }
 
-  // Edges
-  for (const [id, edgeB] of bEdgeMap) {
-    const edgeA = aEdgeMap.get(id);
-    if (!edgeA) {
-      diff.edges.added.push(toEdgeConfig(edgeB));
-    } else {
-      const oldPartial: Partial<GraphEdge<E>> = {};
-      const newPartial: Partial<GraphEdge<E>> = {};
-      for (const key of EDGE_COMPARE_KEYS) {
-        // Normalize absent → null (see node comparison above)
-        const oldValue = (edgeA as any)[key] ?? null;
-        const newValue = (edgeB as any)[key] ?? null;
-        if (differs(oldValue, newValue)) {
-          (oldPartial as any)[key] = oldValue;
-          (newPartial as any)[key] = newValue;
+  // Edges — same structural-sharing fast path.
+  if (a.edges !== b.edges) {
+    let samePositions = a.edges.length === b.edges.length;
+    if (samePositions) {
+      for (let i = 0; i < a.edges.length; i++) {
+        if (a.edges[i].id !== b.edges[i].id) {
+          samePositions = false;
+          break;
         }
       }
-      if (Object.keys(oldPartial).length > 0) {
-        diff.edges.updated.push({ id, old: oldPartial, new: newPartial });
-      }
     }
-  }
-  for (const [id, edgeA] of aEdgeMap) {
-    if (!bEdgeMap.has(id)) {
-      diff.edges.removed.push(toEdgeConfig(edgeA));
+    if (samePositions) {
+      for (let i = 0; i < a.edges.length; i++) {
+        compareEdgePair(a.edges[i], b.edges[i], diff.edges.updated);
+      }
+    } else {
+      const aEdgeMap = new Map<string, GraphEdge<E>>();
+      for (let i = 0; i < a.edges.length; i++) {
+        aEdgeMap.set(a.edges[i].id, a.edges[i]);
+      }
+      const bEdgeIds = new Set<string>();
+      for (let i = 0; i < b.edges.length; i++) {
+        const edgeB = b.edges[i];
+        bEdgeIds.add(edgeB.id);
+        const edgeA = aEdgeMap.get(edgeB.id);
+        if (!edgeA) {
+          diff.edges.added.push(toEdgeConfig(edgeB));
+        } else {
+          compareEdgePair(edgeA, edgeB, diff.edges.updated);
+        }
+      }
+      for (let i = 0; i < a.edges.length; i++) {
+        const edgeA = a.edges[i];
+        if (!bEdgeIds.has(edgeA.id)) {
+          diff.edges.removed.push(toEdgeConfig(edgeA));
+        }
+      }
     }
   }
 
