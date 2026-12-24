@@ -1,5 +1,11 @@
 # @statelyai/graph
 
+## 2.8.0
+
+### Minor Changes
+
+- [#62](https://github.com/statelyai/graph/pull/62) [`ef665d3`](https://github.com/statelyai/graph/commit/ef665d3e24c5568c2fab4ce1d36a86ac2b3cf65b) Thanks [@davidkpiano](https://github.com/davidkpiano)! - Mermaid 13 support in `@statelyai/graph/mermaid`: new `agentflow`, `kanban` and `treeView-beta` converters (with document converters), `swimlane-beta` flowcharts, and embedded diagrams (`mermaid id["Title"]{ … }`) kept verbatim in flowcharts. Each is checked against Mermaid 13's own parser in the native tests.
+
 ## 2.7.1
 
 ### Patch Changes
