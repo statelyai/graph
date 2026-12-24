@@ -21,39 +21,65 @@ import { toNodeConfig, toEdgeConfig } from './config';
 
 // Internal helpers
 
-/** Deep structural compare for JSON-serializable values; returns true if they differ. */
+/** Iterative deep structural compare for JSON-serializable values; returns true if they differ. */
 function differs(a: unknown, b: unknown): boolean {
   if (a === b) return false;
   if (a == null || b == null) return a !== b;
   if (typeof a !== 'object' || typeof b !== 'object') return true;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return true;
+
+  const stack: unknown[] = [a, b];
+  while (stack.length > 0) {
+    const right = stack.pop();
+    const left = stack.pop();
+    if (left === right) continue;
+    if (left == null || right == null) {
+      if (left !== right) return true;
+      continue;
     }
-    for (let i = 0; i < a.length; i++) {
-      if (differs(a[i], b[i])) return true;
+    if (typeof left !== 'object' || typeof right !== 'object') return true;
+    const leftArr = Array.isArray(left);
+    const rightArr = Array.isArray(right);
+    if (leftArr || rightArr) {
+      if (!leftArr || !rightArr || left.length !== right.length) return true;
+      for (let i = 0; i < left.length; i++) {
+        // Match JSON.stringify array semantics where undefined/holes serialize as null
+        const lv = left[i] ?? null;
+        const rv = right[i] ?? null;
+        if (lv !== rv) {
+          if (lv == null || rv == null || typeof lv !== 'object' || typeof rv !== 'object') {
+            return true;
+          }
+          stack.push(lv, rv);
+        }
+      }
+      continue;
     }
-    return false;
-  }
-  const aRec = a as Record<string, unknown>;
-  const bRec = b as Record<string, unknown>;
-  const aKeys = Object.keys(aRec);
-  const bKeys = Object.keys(bRec);
-  let aDefined = 0;
-  for (let i = 0; i < aKeys.length; i++) {
-    const k = aKeys[i];
-    const av = aRec[k];
-    if (av === undefined) continue;
-    aDefined++;
-    if (!Object.prototype.hasOwnProperty.call(bRec, k) || differs(av, bRec[k])) {
-      return true;
+    const aRec = left as Record<string, unknown>;
+    const bRec = right as Record<string, unknown>;
+    const aKeys = Object.keys(aRec);
+    const bKeys = Object.keys(bRec);
+    let aDefined = 0;
+    for (let i = 0; i < aKeys.length; i++) {
+      const k = aKeys[i];
+      const av = aRec[k];
+      if (av === undefined) continue;
+      aDefined++;
+      if (!Object.prototype.hasOwnProperty.call(bRec, k)) return true;
+      const bv = bRec[k];
+      if (av !== bv) {
+        if (bv === undefined || av == null || bv == null || typeof av !== 'object' || typeof bv !== 'object') {
+          return true;
+        }
+        stack.push(av, bv);
+      }
     }
+    let bDefined = 0;
+    for (let i = 0; i < bKeys.length; i++) {
+      if (bRec[bKeys[i]] !== undefined) bDefined++;
+    }
+    if (aDefined !== bDefined) return true;
   }
-  let bDefined = 0;
-  for (let i = 0; i < bKeys.length; i++) {
-    if (bRec[bKeys[i]] !== undefined) bDefined++;
-  }
-  return aDefined !== bDefined;
+  return false;
 }
 
 const NODE_COMPARE_KEYS = [
@@ -170,40 +196,44 @@ export function getDiff<N, E>(a: Graph<N, E>, b: Graph<N, E>): GraphDiff<N, E> {
   if (a === b) return diff;
 
   // Nodes — skip completely on shared array reference, or fast-scan when
-  // lengths and positional IDs match (zero Map allocations for structural updates).
+  // lengths, positional IDs, and ID uniqueness match (zero extra object Maps).
   if (a.nodes !== b.nodes) {
-    let samePositions = a.nodes.length === b.nodes.length;
-    if (samePositions) {
+    let sameUniquePositions = a.nodes.length === b.nodes.length;
+    if (sameUniquePositions) {
+      const seen = new Set<string>();
       for (let i = 0; i < a.nodes.length; i++) {
-        if (a.nodes[i].id !== b.nodes[i].id) {
-          samePositions = false;
+        const id = a.nodes[i].id;
+        if (id !== b.nodes[i].id || seen.has(id)) {
+          sameUniquePositions = false;
           break;
         }
+        seen.add(id);
       }
     }
-    if (samePositions) {
+    if (sameUniquePositions) {
       for (let i = 0; i < a.nodes.length; i++) {
         compareNodePair(a.nodes[i], b.nodes[i], diff.nodes.updated);
       }
     } else {
+      // Preserve last-occurrence-wins Map semantics for duplicate IDs.
       const aNodeMap = new Map<string, GraphNode<N>>();
       for (let i = 0; i < a.nodes.length; i++) {
         aNodeMap.set(a.nodes[i].id, a.nodes[i]);
       }
-      const bNodeIds = new Set<string>();
+      const bNodeMap = new Map<string, GraphNode<N>>();
       for (let i = 0; i < b.nodes.length; i++) {
-        const nodeB = b.nodes[i];
-        bNodeIds.add(nodeB.id);
-        const nodeA = aNodeMap.get(nodeB.id);
+        bNodeMap.set(b.nodes[i].id, b.nodes[i]);
+      }
+      for (const [id, nodeB] of bNodeMap) {
+        const nodeA = aNodeMap.get(id);
         if (!nodeA) {
           diff.nodes.added.push(toNodeConfig(nodeB));
         } else {
           compareNodePair(nodeA, nodeB, diff.nodes.updated);
         }
       }
-      for (let i = 0; i < a.nodes.length; i++) {
-        const nodeA = a.nodes[i];
-        if (!bNodeIds.has(nodeA.id)) {
+      for (const [id, nodeA] of aNodeMap) {
+        if (!bNodeMap.has(id)) {
           diff.nodes.removed.push(toNodeConfig(nodeA));
         }
       }
@@ -212,16 +242,19 @@ export function getDiff<N, E>(a: Graph<N, E>, b: Graph<N, E>): GraphDiff<N, E> {
 
   // Edges — same structural-sharing fast path.
   if (a.edges !== b.edges) {
-    let samePositions = a.edges.length === b.edges.length;
-    if (samePositions) {
+    let sameUniquePositions = a.edges.length === b.edges.length;
+    if (sameUniquePositions) {
+      const seen = new Set<string>();
       for (let i = 0; i < a.edges.length; i++) {
-        if (a.edges[i].id !== b.edges[i].id) {
-          samePositions = false;
+        const id = a.edges[i].id;
+        if (id !== b.edges[i].id || seen.has(id)) {
+          sameUniquePositions = false;
           break;
         }
+        seen.add(id);
       }
     }
-    if (samePositions) {
+    if (sameUniquePositions) {
       for (let i = 0; i < a.edges.length; i++) {
         compareEdgePair(a.edges[i], b.edges[i], diff.edges.updated);
       }
@@ -230,20 +263,20 @@ export function getDiff<N, E>(a: Graph<N, E>, b: Graph<N, E>): GraphDiff<N, E> {
       for (let i = 0; i < a.edges.length; i++) {
         aEdgeMap.set(a.edges[i].id, a.edges[i]);
       }
-      const bEdgeIds = new Set<string>();
+      const bEdgeMap = new Map<string, GraphEdge<E>>();
       for (let i = 0; i < b.edges.length; i++) {
-        const edgeB = b.edges[i];
-        bEdgeIds.add(edgeB.id);
-        const edgeA = aEdgeMap.get(edgeB.id);
+        bEdgeMap.set(b.edges[i].id, b.edges[i]);
+      }
+      for (const [id, edgeB] of bEdgeMap) {
+        const edgeA = aEdgeMap.get(id);
         if (!edgeA) {
           diff.edges.added.push(toEdgeConfig(edgeB));
         } else {
           compareEdgePair(edgeA, edgeB, diff.edges.updated);
         }
       }
-      for (let i = 0; i < a.edges.length; i++) {
-        const edgeA = a.edges[i];
-        if (!bEdgeIds.has(edgeA.id)) {
+      for (const [id, edgeA] of aEdgeMap) {
+        if (!bEdgeMap.has(id)) {
           diff.edges.removed.push(toEdgeConfig(edgeA));
         }
       }

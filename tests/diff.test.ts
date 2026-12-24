@@ -327,4 +327,50 @@ describe('round-trip', () => {
     const finalDiff = getDiff(target, b);
     expect(isEmptyDiff(finalDiff)).toBe(true);
   });
+
+  it('compares deeply nested data without stack overflow', () => {
+    const buildDeep = (leaf: number) => {
+      const root: Record<string, unknown> = {};
+      let cursor = root;
+      for (let i = 0; i < 6000; i++) {
+        const next: Record<string, unknown> = {};
+        cursor.child = next;
+        cursor = next;
+      }
+      cursor.leaf = leaf;
+      return root;
+    };
+    const a = createGraph({ nodes: [{ id: 'n1', data: buildDeep(1) }], edges: [] });
+    const b = createGraph({ nodes: [{ id: 'n1', data: buildDeep(2) }], edges: [] });
+    const diff = getDiff(a, b);
+    expect(diff.nodes.updated).toHaveLength(1);
+    expect(diff.nodes.updated[0].id).toBe('n1');
+  });
+
+  it('treats undefined array elements as null to match JSON serialization', () => {
+    const a = createGraph<(number | null | undefined)[]>({ nodes: [{ id: 'n1', data: [1, undefined, 3] }], edges: [] });
+    const b = createGraph<(number | null | undefined)[]>({ nodes: [{ id: 'n1', data: [1, null, 3] }], edges: [] });
+    expect(isEmptyDiff(getDiff(a, b))).toBe(true);
+  });
+
+  it('preserves last-occurrence-wins semantics when duplicate IDs exist', () => {
+    const a = createGraph({
+      nodes: [
+        { id: 'n', label: 'first' },
+        { id: 'n', label: 'last' },
+      ],
+      edges: [],
+    });
+    const b = createGraph({
+      nodes: [
+        { id: 'n', label: 'first' },
+        { id: 'n', label: 'last' },
+        { id: 'extra', label: 'added' },
+      ],
+      edges: [],
+    });
+    const diff = getDiff(a, b);
+    expect(diff.nodes.added.map((n) => n.id)).toEqual(['extra']);
+    expect(diff.nodes.updated).toEqual([]);
+  });
 });
