@@ -788,6 +788,51 @@ describe('machines that were converted to Mermaid and back', () => {
     expectSame(getRuns(json, []), { value: '__proto__', status: 'active' });
     expectSame(getRuns(json, [{ type: 'GO' }]), { value: 'b', status: 'active' });
   });
+
+  it('keep the explicit ids of invoked actors free', () => {
+    const invoke = [
+      { src: 'load', onDone: { target: 'b' } },
+      { src: 'load', onDone: { target: 'b' } },
+      { id: 'load_2', src: 'other', onDone: { target: 'b' } },
+    ];
+    const json = { initial: 'a', states: { a: { invoke }, b: {} } };
+    const actors = convert(json).states!.a.invoke!;
+    expect(actors[2]).toEqual(invoke[2]);
+    expect(actors[1]).toEqual({ ...invoke[1], id: 'load_3' });
+  });
+
+  it('keep states that are named like history markers', () => {
+    const json = {
+      initial: 'H*',
+      states: {
+        'H*': { on: { GO: { target: 'b' } } },
+        b: { initial: 'H', states: { H: {} } },
+        c: { initial: 'H', states: { H: {}, '"H"': {} } },
+      },
+    };
+    expect(Object.keys(convert(json).states!.c.states!)).toEqual(['H', '"H"']);
+    expectSame(getRuns(json, []), { value: 'H*', status: 'active' });
+    expectSame(getRuns(json, [{ type: 'GO' }]), {
+      value: { b: 'H' },
+      status: 'active',
+    });
+  });
+
+  it('keep descriptions that are worded like invoked actors', () => {
+    const description = 'Invokes load with {"n":3}';
+    const json = {
+      initial: 'a',
+      states: { a: { description }, b: { description: JSON.stringify(description) } },
+    };
+    expect(convert(json)).toEqual(json);
+  });
+
+  it('read large parameters', () => {
+    const list = Array.from({ length: 5000 }, (_, n) => ({ n }));
+    const guard = { type: 'ok', params: { list } };
+    const json = { initial: 'a', states: { a: { on: { GO: { target: 'b', guard } } }, b: {} } };
+    expect(convert(json)).toEqual(json);
+  });
 });
 
 describe('diagram graphs', () => {

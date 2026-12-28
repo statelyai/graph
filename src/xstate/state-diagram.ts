@@ -150,6 +150,24 @@ function parseJSON(text: string): { value: unknown } | undefined {
   }
 }
 
+/** The object or array that starts at `start`, up to its closing bracket. */
+function getBracketed(text: string, start: number): string | undefined {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      QUOTED.lastIndex = i;
+      const string = QUOTED.exec(text)?.[0];
+      if (!string) return undefined;
+      i += string.length - 1;
+    } else if (char === '{' || char === '[') depth++;
+    else if ((char === '}' || char === ']') && --depth === 0) {
+      return text.slice(start, i + 1);
+    }
+  }
+  return undefined;
+}
+
 /**
  * Replaces the JSON in a label with placeholders, so that its punctuation is
  * not read as part of the label.
@@ -174,15 +192,8 @@ function maskJSON(label: string) {
         raw = QUOTED.exec(label)?.[0];
         kind = 'q';
       }
-      // The first closing bracket that completes the JSON ends it.
-      const close = char === '{' ? '}' : char === '[' && isAfterName ? ']' : '';
-      for (
-        let end = close ? label.indexOf(close, i) : -1;
-        end >= 0 && !raw;
-        end = label.indexOf(close, end + 1)
-      ) {
-        const candidate = label.slice(i, end + 1);
-        if (parseJSON(candidate)) raw = candidate;
+      if (char === '{' || (char === '[' && isAfterName)) {
+        raw = getBracketed(label, i);
       }
     }
     const parsed = raw === undefined ? undefined : parseJSON(raw);
@@ -387,6 +398,38 @@ function getActionText(action: any): string | undefined {
   return getTermText(name, quoteUnless(isRead, name), getSourceData(action));
 }
 
+// A text that would read as something else is written with quotes around it.
+
+/** Matches `H` and `H*`, which mark a history state, with any quotes. */
+const HISTORY_TEXT = /^("*)H\*?\1$/;
+
+function getAliasText(key: string): string {
+  return HISTORY_TEXT.test(key) ? `"${key}"` : key;
+}
+
+/** The text of a state without the quotes from {@link getAliasText}. */
+function getStateText(node: StateNode | undefined): string | undefined {
+  const text = node?.data?.description;
+  return text?.startsWith('"') && HISTORY_TEXT.test(text)
+    ? text.slice(1, -1)
+    : text;
+}
+
+function getDescriptionNote(text: string): string {
+  return isActorNoteLike(text) ? JSON.stringify(text) : text;
+}
+
+function parseDescriptionNote(note: string): string {
+  const text = note.startsWith('"') ? parseJSON(note)?.value : undefined;
+  return typeof text === 'string' && isActorNoteLike(text) ? text : note;
+}
+
+function isActorNoteLike(text: string): boolean {
+  return (
+    parseActorNote(text) !== undefined || parseDescriptionNote(text) !== text
+  );
+}
+
 /** The note that says what a state invokes, if no transition can say it. */
 function getActorNote({ src, id, text, invoke }: MachineActor): string {
   const isPlain = !/[\s"]/.test(`${src}${id ?? ''}`);
@@ -483,13 +526,16 @@ const ACTOR_KEYS = ['onDone', 'onError', 'onSnapshot', 'onTimeout'] as const;
 
 function getActors(config: any): MachineActor[] {
   const actors = new Map<string, MachineActor>();
-  for (const invoke of toArray<any>(config.invoke)) {
+  const invokes = toArray<any>(config.invoke);
+  const usedIds = new Set<string>(invokes.map((invoke) => invoke.id));
+  for (const invoke of invokes) {
     const src =
       typeof invoke.src === 'string' ? invoke.src : (invoke.id ?? 'actor');
     let id: string | undefined = invoke.id === src ? undefined : invoke.id;
     let text = getActorText(src, id);
-    for (let i = 2; actors.has(text); i++) {
-      id = `${src}_${i}`;
+    if (actors.has(text)) {
+      usedIds.add(src);
+      id = getUniqueId(src, usedIds);
       text = getActorText(src, id);
     }
     actors.set(text, { src, id, text, invoke });
@@ -775,7 +821,8 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
           ? 'H*'
           : 'H'
         : undefined;
-    const label = history ?? state.key;
+    const label =
+      history ?? (state.key === state.id ? state.key : getAliasText(state.key));
     const node = addNode(state.id!, parentId, label, {
       ...(label !== state.id && { description: label }),
       ...(['choice', 'fork', 'join', 'parallel'].includes(type) && {
@@ -865,7 +912,9 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
     ) {
       notes.push(...actors.map(getActorNote));
     }
-    if (state.config.description) notes.unshift(state.config.description);
+    if (state.config.description) {
+      notes.unshift(getDescriptionNote(state.config.description));
+    }
     if (notes.length > 0) {
       nodesById.get(id)!.data.notes = notes.map((text) => ({
         position: 'right',
@@ -937,7 +986,7 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
   const starts = new Map<string, StateNode>();
   const ends = new Map<string, StateNode>();
   const usedIds = new Set(
-    graph.nodes.flatMap((node) => [node.id, node.data?.description ?? node.id]),
+    graph.nodes.flatMap((node) => [node.id, getStateText(node) ?? node.id]),
   );
 
   for (const node of graph.nodes) {
@@ -976,7 +1025,7 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
     for (const [id, node] of starts) if (!node.parentId) starts.delete(id);
     root = machineState;
     root.parent = undefined;
-    root.json.id = root.node?.data?.description ?? root.id;
+    root.json.id = getStateText(root.node) ?? root.id;
   }
   const initialNodeId =
     root === machineState ? root.node?.initialNodeId : graph.initialNodeId;
@@ -1377,7 +1426,7 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
     );
   for (const { children } of new Set([root, ...states.values()])) {
     for (const child of children) {
-      const name = child.node?.data?.description;
+      const name = getStateText(child.node);
       if (
         name !== undefined &&
         child.kind !== 'history' &&
@@ -1387,7 +1436,7 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
             other === child ||
             (other.key !== name &&
               other.id !== name &&
-              other.node?.data?.description !== name),
+              getStateText(other.node) !== name),
         )
       ) {
         child.key = name;
@@ -1419,12 +1468,12 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
     const description = [
       state.kind !== 'history' &&
       state !== root &&
-      data?.description !== state.key
-        ? data?.description
+      getStateText(state.node) !== state.key
+        ? getStateText(state.node)
         : undefined,
       ...(data?.notes ?? [])
         .filter((note) => !actorNotes.has(note))
-        .map((note) => note.text),
+        .map((note) => parseDescriptionNote(note.text)),
     ]
       .filter(Boolean)
       .join('\n');

@@ -541,6 +541,7 @@ export function toMermaidState(graph: MermaidStateGraph): string {
   }
   // An edge to the end of a block has to stay in it, so the edges of the same
   // state before it are written before the block if one of them leaves it.
+  // Mermaid cannot keep the place of an edge that leaves between two ends.
   const lastEnds = new Map<string, StateEdge>();
   const leavesBeforeEnd = new Set<string>();
   const leaves = new Set<string>();
@@ -680,15 +681,15 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     }
   }
 
-  // Mermaid keeps the shape that a state has where it is first mentioned.
-  const earlyIds = new Set(
-    earlyEdges.flatMap((edge) => [edge.sourceId, edge.targetId]),
-  );
-  for (const id of earlyIds) {
-    const stateType = nodesById.get(id)?.data?.stateType;
-    if (stateType && stateType !== 'parallel') {
-      lines.push(`    state ${id} <<${stateType}>>`);
-    }
+  // The first mention of a state decides its shape, and its place among others.
+  for (const node of earlyEdges.length > 0 ? graph.nodes : []) {
+    const { isStart, isEnd, stateType } = node.data ?? {};
+    if (isStart || isEnd || isParallelRegionNode(node, nodesById)) continue;
+    lines.push(
+      stateType && stateType !== 'parallel'
+        ? `    state ${node.id} <<${stateType}>>`
+        : `    ${node.id}`,
+    );
   }
   writeEdges(earlyEdges, '    ');
   writeNodes(null, '    ');

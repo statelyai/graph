@@ -939,6 +939,9 @@ stateDiagram-v2
     expect(
       result.edges.filter((edge) => edge.sourceId === 'S').map((edge) => edge.label),
     ).toEqual(['f', 'e [g1]', 'e']);
+    const getStates = (nodes: typeof graph.nodes) =>
+      nodes.filter((node) => !node.data.isEnd).map((node) => node.id);
+    expect(getStates(result.nodes)).toEqual(getStates(graph.nodes));
     const parents = Object.fromEntries(result.nodes.map((node) => [node.id, node.parentId]));
     expect(parents).toMatchObject({ S: 'C', T: 'C', X: null });
     expect(result.nodes.find((node) => node.data.isEnd)!.parentId).toBe('C');
