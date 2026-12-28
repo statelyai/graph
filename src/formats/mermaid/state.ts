@@ -528,6 +528,7 @@ export function toMermaidState(graph: MermaidStateGraph): string {
   }
 
   const acyclic = new Set<string>();
+  const topLevelSources = new Set<string>();
   const edgesByScope = new Map<string | null, StateEdge[]>();
   for (const { id } of graph.nodes) {
     const visited = new Set<string>();
@@ -548,9 +549,14 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     // `[*]`, which means the start or end of the block it is written in.
     const scope = source?.data?.isStart
       ? sourceScope
-      : target?.data?.isEnd || sourceScope === targetScope
+      : target?.data?.isEnd
         ? targetScope
-        : null;
+        : sourceScope === targetScope && !topLevelSources.has(edge.sourceId)
+          ? sourceScope
+          : null;
+    // Top-level edges come last, so later edges of the same state follow them
+    // there. The order decides which of several guarded transitions is taken.
+    if (scope === null) topLevelSources.add(edge.sourceId);
     const entries = edgesByScope.get(scope) ?? [];
     entries.push(edge);
     edgesByScope.set(scope, entries);

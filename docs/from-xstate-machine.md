@@ -235,8 +235,12 @@ const sameMachine = machineFromJSON(toMachineJSON(fromMermaidState(text)));
 | `<<fork>>`, `<<join>>`, `<<choice>>` | `type: 'fork'`, `'join'`, `'choice'` |
 | `state "H" as h`, `state "H*" as h` | shallow, deep `type: 'history'` |
 | `a --> b : GO [isReady] / save` | event, guard and actions |
+| `a --> b : GO {"valid":"yes"}` | `matches` |
 | `a --> b : after 5s` | `after` |
 | `a --> b : onDone(load)`, `onError(load)`, `onSnapshot(load)` | transition of the invoked actor `load` |
+| `a --> b : onDone(load as first)` | the same, for the actor with `id: 'first'` |
+| `a --> b : onTimeout(load) after 3s` | `timeout` and `onTimeout` of the invoked actor |
+| `state app { … }` with `class app machineRoot` | the machine itself, when it has transitions or regions |
 | `a --> b` | `always`, or done when `a` is a composite state |
 | `a --> a : GO` | `reenter: true` |
 | Notes | `description` |

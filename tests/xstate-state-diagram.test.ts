@@ -409,3 +409,166 @@ describe('toMachineJSON()', () => {
     ).toThrow('Join "j" must lead to one state');
   });
 });
+
+describe('machines that were converted to Mermaid and back', () => {
+  /** Runs the JSON as written and after conversion, which must match. */
+  const getRuns = (json: any, events: any[], sources: any = {}) =>
+    [json, toMachineJSON(fromMermaidState(toText(json)))].map((config) => {
+      const actor = createActor(machineFromJSON(config, sources)).start();
+      for (const event of events) actor.send(event);
+      const { value, status } = actor.getSnapshot();
+      return { value, status };
+    });
+  const expectSame = (runs: any[], expected: any) =>
+    expect(runs).toEqual([expected, expected]);
+
+  it.each([
+    [true, 'exit'],
+    [false, { inside: 'retry' }],
+  ])('keep the order of guarded transitions (%s)', (isOk, value) => {
+    const json = {
+      initial: 'inside',
+      states: {
+        inside: {
+          initial: 'a',
+          states: {
+            a: {
+              on: {
+                GO: [
+                  { target: '#exit', guard: { type: 'ok' } },
+                  { target: 'retry' },
+                ],
+              },
+            },
+            retry: {},
+          },
+        },
+        exit: { id: 'exit' },
+      },
+    };
+    expectSame(getRuns(json, [{ type: 'GO' }], { guards: { ok: () => isOk } }), {
+      value,
+      status: 'active',
+    });
+  });
+
+  it('complete when the machine has transitions of its own', () => {
+    const json = {
+      id: 'app',
+      initial: 'a',
+      on: { CANCEL: { target: '.cancelled' } },
+      states: { a: {}, cancelled: { type: 'final' } },
+    };
+    expectSame(getRuns(json, [{ type: 'CANCEL' }]), {
+      value: 'cancelled',
+      status: 'done',
+    });
+  });
+
+  it('keep regions of the machine itself', () => {
+    const json = {
+      type: 'parallel',
+      states: {
+        a: { initial: 'one', states: { one: { on: { GO: { target: 'two' } } }, two: {} } },
+        b: { initial: 'one', states: { one: {} } },
+      },
+    };
+    expectSame(getRuns(json, [{ type: 'GO' }]), {
+      value: { a: 'two', b: 'one' },
+      status: 'active',
+    });
+  });
+
+  it('can reset to the machine itself', () => {
+    const json = {
+      id: 'm',
+      initial: 'idle',
+      states: {
+        idle: { on: { GO: { target: 'running' } } },
+        running: { on: { RESET: { target: '#m' } } },
+      },
+    };
+    expectSame(getRuns(json, [{ type: 'GO' }]), {
+      value: 'running',
+      status: 'active',
+    });
+    expectSame(getRuns(json, [{ type: 'GO' }, { type: 'RESET' }]), {
+      value: 'idle',
+      status: 'active',
+    });
+  });
+
+  it('keep a composite state that is drawn alone', () => {
+    const json = fromText(`
+      [*] --> Active
+      state Active {
+        [*] --> a
+      }`);
+    expect(json).toMatchObject({ initial: 'Active', states: { Active: {} } });
+  });
+
+  it('keep the event fields that must match', () => {
+    const json = {
+      initial: 'a',
+      states: {
+        a: {
+          on: {
+            GO: [
+              { target: 'accepted', matches: { valid: 'yes', text: '} [x] / y' } },
+              { target: 'rejected' },
+            ],
+          },
+        },
+        accepted: {},
+        rejected: {},
+      },
+    };
+    expectSame(getRuns(json, [{ type: 'GO', valid: 'no' }]), {
+      value: 'rejected',
+      status: 'active',
+    });
+    expectSame(getRuns(json, [{ type: 'GO', valid: 'yes', text: '} [x] / y' }]), {
+      value: 'accepted',
+      status: 'active',
+    });
+  });
+
+  it('keep invoked actors with the same source apart', () => {
+    const invoke = [
+      { id: 'fast', src: 'load', onDone: { target: 'b' } },
+      { id: 'slow', src: 'load', onDone: { target: 'c' } },
+      { src: 'load', onError: { target: 'c' } },
+    ];
+    const json = { initial: 'a', states: { a: { invoke }, b: {}, c: {} } };
+    expect(toMachineJSON(fromMermaidState(toText(json))).states!.a.invoke).toEqual([
+      invoke[0],
+      invoke[1],
+      invoke[2],
+    ]);
+  });
+
+  it('keep the timeouts of invoked actors', () => {
+    const invoke = [{ src: 'load', timeout: 3000, onTimeout: { target: 'b' } }];
+    const json = { initial: 'a', states: { a: { invoke }, b: {} } };
+    const text = toText(json);
+    expect(text).toContain('a --> b : onTimeout(load) after 3000ms');
+    const converted = toMachineJSON(fromMermaidState(text));
+    expect(converted.states!.a.invoke).toEqual(invoke);
+
+    const clock = new xstateV6.SimulatedClock();
+    const actor = createActor(
+      machineFromJSON(converted, {
+        actors: { load: createAsyncLogic({ run: () => new Promise(() => {}) }) },
+      }),
+      { clock },
+    ).start();
+    clock.increment(2999);
+    expect(actor.getSnapshot().value).toBe('a');
+    clock.increment(1);
+    expect(actor.getSnapshot().value).toBe('b');
+
+    expect(() => fromText('a --> b : onTimeout(load)')).toThrow(
+      'needs a delay, such as "onTimeout(load) after 1000ms"',
+    );
+  });
+});

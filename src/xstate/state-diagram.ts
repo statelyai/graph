@@ -11,14 +11,17 @@ export interface StateTransitionJSON {
   actions?: Array<{ type: string }>;
   reenter?: boolean;
   /** Event fields that must match, such as the id of a completed state. */
-  matches?: Record<string, string>;
+  matches?: Record<string, unknown>;
 }
 
 export type StateTransitionsJSON = StateTransitionJSON | StateTransitionJSON[];
 
 /** An invoked actor in {@link StateMachineJSON}. */
 export interface StateInvokeJSON {
+  id?: string;
   src: string;
+  timeout?: number | string;
+  onTimeout?: StateTransitionsJSON;
   onDone?: StateTransitionsJSON;
   onError?: StateTransitionsJSON;
   onSnapshot?: StateTransitionsJSON;
@@ -62,6 +65,9 @@ interface MachineState {
 
 /** Machine JSON has no `onDone`, so this event with the id of the state is used. */
 const DONE_STATE_EVENT = 'xstate.done.state';
+
+/** Marks the composite state that stands for the machine itself. */
+const MACHINE_CLASS = 'machineRoot';
 
 /** Words that Mermaid state diagrams read as syntax instead of a state id. */
 const RESERVED_IDS = new Set([
@@ -128,18 +134,19 @@ function getMachineEdges(config: any): MachineEdge[] {
   for (const [delay, transitions] of Object.entries(config.after ?? {})) {
     add(getDelayLabel(delay), transitions);
   }
-  for (const invoke of toArray<any>(config.invoke)) {
-    const name = getActorName(invoke);
-    for (const key of ['onDone', 'onError', 'onSnapshot', 'onTimeout']) {
+  for (const [name, invoke] of getActors(config)) {
+    for (const key of ['onDone', 'onError', 'onSnapshot']) {
       add(`${key}(${name})`, invoke[key]);
     }
+    add(
+      `onTimeout(${name})${isStaticDelay(invoke.timeout) ? ` ${getDelayLabel(invoke.timeout)}` : ''}`,
+      invoke.onTimeout,
+    );
   }
   add('onDone', config.onDone);
   add('onError', config.onError);
   add(
-    config.timeout === undefined || typeof config.timeout === 'function'
-      ? 'onTimeout'
-      : getDelayLabel(String(config.timeout)),
+    isStaticDelay(config.timeout) ? getDelayLabel(config.timeout) : 'onTimeout',
     config.onTimeout,
   );
   // Unlabeled, a transition from a composite state means that it is done.
@@ -147,12 +154,26 @@ function getMachineEdges(config: any): MachineEdge[] {
   return edges;
 }
 
-function getDelayLabel(delay: string): string {
-  return `after ${/^\d+$/.test(delay) ? `${delay}ms` : delay}`;
+function isStaticDelay(delay: unknown): delay is number | string {
+  return typeof delay === 'number' || typeof delay === 'string';
 }
 
-function getActorName(invoke: any): string {
-  return typeof invoke.src === 'string' ? invoke.src : (invoke.id ?? 'actor');
+function getDelayLabel(delay: number | string): string {
+  return `after ${/^\d+$/.test(String(delay)) ? `${delay}ms` : delay}`;
+}
+
+/** Invoked actors by a name that is unique in their state: `src` or `src as id`. */
+function getActors(config: any): Map<string, any> {
+  const actors = new Map<string, any>();
+  for (const invoke of toArray<any>(config.invoke)) {
+    const src =
+      typeof invoke.src === 'string' ? invoke.src : (invoke.id ?? 'actor');
+    const id = invoke.id === src ? undefined : invoke.id;
+    let name = id === undefined ? src : `${src} as ${id}`;
+    for (let i = 2; actors.has(name); i++) name = `${src} as ${src}_${i}`;
+    actors.set(name, invoke);
+  }
+  return actors;
 }
 
 function getEdgeLabel(event: string, transition: any): string {
@@ -160,8 +181,14 @@ function getEdgeLabel(event: string, transition: any): string {
   const actions = toArray<any>(transition.actions)
     .map(getSourceName)
     .filter(Boolean);
+  // The id that an `onDone` event must match is implied by its label.
+  const matches =
+    event !== 'onDone' && transition.matches
+      ? JSON.stringify(transition.matches)
+      : undefined;
   return [
     event,
+    matches,
     guard && `[${guard}]`,
     actions.length > 0 && `/ ${actions.join(', ')}`,
   ]
@@ -211,31 +238,6 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
     }
   }
 
-  // Mermaid has nowhere to draw regions or transitions of the diagram itself.
-  const isRootDrawn =
-    config.type === 'parallel' ||
-    config.invoke !== undefined ||
-    getMachineEdges(config).length > 0;
-  const drawn = isRootDrawn ? states : states.slice(1);
-
-  const keyCounts = new Map<string, number>();
-  for (const { key } of drawn) {
-    const id = getDiagramId(key);
-    keyCounts.set(id, (keyCounts.get(id) ?? 0) + 1);
-  }
-  const usedIds = new Set<string>();
-  // States with a key of their own keep it, whatever other ids are built.
-  for (const state of drawn) {
-    const id = getDiagramId(state.key);
-    if (keyCounts.get(id) === 1) state.id = getUniqueId(id, usedIds);
-  }
-  for (const state of drawn) {
-    state.id ??= getUniqueId(
-      getDiagramId(state.path.join('_') || state.key),
-      usedIds,
-    );
-  }
-
   const statesById = new Map<string, MachineState>();
   for (const state of states) {
     statesById.set([machineId || '(machine)', ...state.path].join('.'), state);
@@ -279,6 +281,38 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
     }
     return result;
   };
+
+  // Mermaid has nowhere to draw regions or transitions of the diagram itself.
+  const isRootDrawn =
+    config.type === 'parallel' ||
+    config.invoke !== undefined ||
+    getMachineEdges(config).length > 0 ||
+    states.some((state) =>
+      getMachineEdges(state.config).some(({ transition }) =>
+        toArray<string>(transition?.target).some(
+          (target) => getTargetState(state, target) === root,
+        ),
+      ),
+    );
+  const drawn = isRootDrawn ? states : states.slice(1);
+
+  const keyCounts = new Map<string, number>();
+  for (const { key } of drawn) {
+    const id = getDiagramId(key);
+    keyCounts.set(id, (keyCounts.get(id) ?? 0) + 1);
+  }
+  const usedIds = new Set<string>();
+  // States with a key of their own keep it, whatever other ids are built.
+  for (const state of drawn) {
+    const id = getDiagramId(state.key);
+    if (keyCounts.get(id) === 1) state.id = getUniqueId(id, usedIds);
+  }
+  for (const state of drawn) {
+    state.id ??= getUniqueId(
+      getDiagramId(state.path.join('_') || state.key),
+      usedIds,
+    );
+  }
 
   const nodes: StateNode[] = [];
   const nodesById = new Map<string, StateNode>();
@@ -324,15 +358,14 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
   ) => {
     const ids = targets.map((target) => getTargetState(state, target).id);
     if (ids.length === 1) {
-      // The root is only a target when it is drawn, since it has transitions.
-      if (ids[0]) addStateEdge(sourceId, ids[0], label);
+      addStateEdge(sourceId, ids[0]!, label);
       return ids[0];
     }
     const forkId = getUniqueId(`${getDiagramId(sourceId)}_fork`, usedIds);
     addNode(forkId, parentId, forkId, { stateType: 'fork' }).shape =
       'fork';
     addStateEdge(sourceId, forkId, label);
-    for (const id of ids) if (id) addStateEdge(forkId, id);
+    for (const id of ids) addStateEdge(forkId, id!);
     return forkId;
   };
 
@@ -380,6 +413,7 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
       ...(['choice', 'fork', 'join', 'parallel'].includes(type) && {
         stateType: type,
       }),
+      ...(state === root && { classes: [MACHINE_CLASS] }),
     });
     if (['choice', 'fork', 'join'].includes(type)) {
       node.shape = type;
@@ -468,9 +502,8 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
         notes.push(`${label || 'always'}: no state change`);
       }
     }
-    for (const invoke of toArray<any>(state.config.invoke)) {
-      const name = getActorName(invoke);
-      if (!machineEdges.some(({ event }) => event.endsWith(`(${name})`))) {
+    for (const name of getActors(state.config).keys()) {
+      if (!machineEdges.some(({ event }) => event.includes(`(${name})`))) {
         notes.push(`Invokes ${name}`);
       }
     }
@@ -516,13 +549,30 @@ interface DiagramState {
   json: StateJSON;
 }
 
-/** `EVENT [guard] / action1, action2`, the UML transition label. */
+/** `EVENT {"field":"value"} [guard] / action1, action2`, after the UML label. */
 function getLabelParts(label: string) {
-  const match = label
-    .trim()
-    .match(/^(.*?)\s*(?:\[([^\]]+)\])?\s*(?:(?:^|\s)\/\s+(.+))?$/s);
+  let text = label.trim();
+  let matches: Record<string, unknown> | undefined;
+  const start = text.search(/(?:^|\s)\{/);
+  // The first `}` that completes the JSON ends it.
+  for (
+    let end = start < 0 ? -1 : text.indexOf('}', start);
+    end >= 0 && !matches;
+    end = text.indexOf('}', end + 1)
+  ) {
+    try {
+      matches = JSON.parse(text.slice(start, end + 1));
+      text = `${text.slice(0, start)} ${text.slice(end + 1)}`.trim();
+    } catch {
+      // Not complete yet, or a plain label with braces.
+    }
+  }
+  const match = text.match(
+    /^(.*?)\s*(?:\[(.+)\])?\s*(?:(?:^|\s)\/\s+(.+))?$/s,
+  );
   return {
     event: match?.[1]?.trim() ?? '',
+    matches,
     guard: match?.[2]?.trim(),
     actions: match?.[3]
       ?.split(',')
@@ -548,7 +598,7 @@ function getDelayKey(text: string): string {
  * const machine = machineFromJSON(toMachineJSON(fromMermaidState(text)));
  */
 export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
-  const root: DiagramState = {
+  let root: DiagramState = {
     id: '',
     node: undefined,
     parent: undefined,
@@ -582,6 +632,15 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
   const getScope = (node: StateNode) =>
     node.parentId ? (states.get(node.parentId) ?? root) : root;
   for (const state of states.values()) setParent(state, getScope(state.node!));
+  const machineState = root.children.find(
+    (state) => state.node?.data?.classes?.includes(MACHINE_CLASS),
+  );
+  if (machineState && root.children.length === 1) {
+    for (const [id, node] of starts) if (!node.parentId) starts.delete(id);
+    root = machineState;
+    root.parent = undefined;
+    root.json.id = root.node?.data?.description ?? root.id;
+  }
   const edges = graph.edges.map((edge) => ({
     sourceId: edge.sourceId,
     targetId: edge.targetId,
@@ -779,8 +838,8 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
     if (target.parent === source.parent && /^\w[\w-]*$/.test(target.key)) {
       return target.key;
     }
-    target.json.id = target.id;
-    return `#${target.id}`;
+    target.json.id ??= target.id;
+    return `#${target.json.id}`;
   }
 
   function addTransition(
@@ -850,24 +909,32 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
     { id, json }: DiagramState,
     transition: StateTransitionJSON,
   ) {
-    json.id = id;
+    json.id ??= id;
     addTransition((json.on ??= {}), DONE_STATE_EVENT, {
       ...transition,
-      matches: { stateId: id },
+      matches: { ...transition.matches, stateId: json.id },
     });
   }
 
   function setTransition(state: DiagramState, edge: (typeof edges)[number]) {
     const { json } = state;
-    const { event, guard, actions } = getLabelParts(edge.label);
+    const { event, matches, guard, actions } = getLabelParts(edge.label);
     const transition: StateTransitionJSON = {
       target: getTarget(state, edge.targetId),
+      ...(matches && { matches }),
       ...(guard && { guard: { type: guard } }),
       ...(actions && { actions: actions.map((type) => ({ type })) }),
       // A drawn self-transition leaves the state and enters it again.
       ...(edge.targetId === state.id && { reenter: true }),
     };
-    const invoke = event.match(/^(onDone|onError|onSnapshot)\((.+)\)$/);
+    const invoke = event.match(
+      /^(onDone|onError|onSnapshot|onTimeout)\((.+?)(?: as (.+))?\)(?: after (.+))?$/,
+    );
+    if (event === 'onTimeout' || (invoke?.[1] === 'onTimeout' && !invoke[4])) {
+      throw new Error(
+        `Transition "${edge.label}" of state "${state.id}" needs a delay, such as "${event === 'onTimeout' ? '' : `${event} `}after 1000ms"`,
+      );
+    }
     const after = event.match(/^after\s+(.+)$/);
     if (!event) {
       // UML: an unlabeled transition leaves a composite state when it is done.
@@ -875,9 +942,19 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
       else addTransition(json, 'always', transition);
     } else if (invoke) {
       json.invoke ??= [];
-      let actor = json.invoke.find(({ src }) => src === invoke[2]);
-      if (!actor) json.invoke.push((actor = { src: invoke[2] }));
-      addTransition(actor, invoke[1], transition);
+      const [, key, src, id, delay] = invoke;
+      let actor = json.invoke.find(
+        (other) => other.src === src && other.id === id,
+      );
+      if (!actor) {
+        actor = { ...(id !== undefined && { id }), src };
+        json.invoke.push(actor);
+      }
+      if (key === 'onTimeout') {
+        const timeout = getDelayKey(delay);
+        actor.timeout = /^\d+$/.test(timeout) ? Number(timeout) : timeout;
+      }
+      addTransition(actor, key, transition);
     } else if (after) {
       addTransition((json.after ??= {}), getDelayKey(after[1]), transition);
     } else if (event === 'always') {
@@ -928,7 +1005,7 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
   }
 
   // `state "loading" as s1` names a state, unless a sibling has the same name.
-  for (const { children } of [root, ...states.values()]) {
+  for (const { children } of new Set([root, ...states.values()])) {
     for (const child of children) {
       const name = child.node?.data?.description;
       if (
@@ -950,7 +1027,7 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
 
   // Later steps can create states, which already have their own transitions.
   for (const state of [...states.values()]) setEdges(state);
-  for (const state of [root, ...states.values()]) setInitial(state);
+  for (const state of new Set([root, ...states.values()])) setInitial(state);
   // XState needs a target for when there is no history yet.
   for (const { kind, json, parent } of states.values()) {
     if (kind === 'history' && parent) json.target ??= parent.json.initial;
@@ -960,7 +1037,9 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
     const { id, ...json } = state.json;
     const data = state.node?.data;
     const description = [
-      state.kind !== 'history' && data?.description !== state.key
+      state.kind !== 'history' &&
+      state !== root &&
+      data?.description !== state.key
         ? data?.description
         : undefined,
       ...(data?.notes ?? []).map((note) => note.text),
