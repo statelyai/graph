@@ -179,7 +179,7 @@ hierarchy, 15 formats, differential-tested correctness).
 6. **Layout-transition helper + demo** (G8) — feeds the deferred docs/adoption bundle.
 7. Stretch: cytoscape-layout bridge, ForceAtlas2 bridge, tidy-tree.
 
-Naming note for CLAUDE.md when implemented: `get*Layout` adapters may return Promises (engine
+Naming note for AGENTS.md when implemented: `get*Layout` adapters may return Promises (engine
 async-ness is not ours to hide); iterative engines use the existing `gen*` prefix — the
 convention table needs that one-line extension.
 
