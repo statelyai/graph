@@ -953,4 +953,21 @@ stateDiagram-v2
       class constructor bold`);
     expect(graph.nodes[0].data.classes).toEqual(['bold']);
   });
+
+  it.each(['my-state', '1st', 'état'])('keeps the parent of %s when its edges leave the block', (id) => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      state C {
+        ${id} --> D
+        state D {
+          x --> y
+        }
+      }
+      ${id} --> x`);
+    const result = fromMermaidState(toMermaidState(graph));
+    const getParent = (from: typeof graph) => from.nodes.find((node) => node.id === id)?.parentId;
+    expect(getParent(graph)).toBe('C');
+    expect(getParent(result)).toBe('C');
+    graph.edges = graph.edges.filter((edge) => edge.targetId !== 'D');
+    expect(getParent(fromMermaidState(toMermaidState(graph)))).toBe('C');
+  });
 });

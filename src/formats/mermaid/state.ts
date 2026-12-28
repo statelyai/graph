@@ -438,7 +438,7 @@ export function fromMermaidState(input: string): MermaidStateGraph {
     }
 
     // Bare state name (with optional :::className)
-    const bareMatch = line.match(/^([a-zA-Z_][\w]*)(?::::([\w]+))?$/);
+    const bareMatch = line.match(/^([\p{L}\p{N}_][\p{L}\p{N}_.-]*)(?::::([\w]+))?$/u);
     if (bareMatch) {
       const node = ensureNode(bareMatch[1]);
       if (bareMatch[2]) {
