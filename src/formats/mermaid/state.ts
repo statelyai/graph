@@ -520,32 +520,42 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     if (childrenMap.has(node.id)) isParent.add(node.id);
   }
 
+  // Nodes that an edge written in their own block mentions. An edge in an outer
+  // block does not say where the state belongs, so other nodes are declared.
   const referencedByEdge = new Set<string>();
-  for (const edge of graph.edges) {
-    referencedByEdge.add(edge.sourceId);
-    referencedByEdge.add(edge.targetId);
+  if (graph.initialNodeId && !nodesById.get(graph.initialNodeId)?.parentId) {
+    referencedByEdge.add(graph.initialNodeId);
   }
-  if (graph.initialNodeId) referencedByEdge.add(graph.initialNodeId);
 
+  const acyclic = new Set<string>();
   const edgesByScope = new Map<string | null, StateEdge[]>();
-  function getAncestorScopes(nodeId: string): Array<string | null> {
-    const scopes: Array<string | null> = [];
+  for (const { id } of graph.nodes) {
     const visited = new Set<string>();
-    let parentId = nodesById.get(nodeId)?.parentId ?? null;
-    while (parentId !== null) {
-      if (visited.has(parentId)) throw new Error('Mermaid state: cyclic hierarchy cannot be emitted');
-      visited.add(parentId);
-      scopes.push(parentId);
-      parentId = nodesById.get(parentId)?.parentId ?? null;
+    for (let at = nodesById.get(id); at?.parentId; at = nodesById.get(at.parentId)) {
+      if (acyclic.has(at.id)) break;
+      if (visited.has(at.id)) throw new Error('Mermaid state: cyclic hierarchy cannot be emitted');
+      visited.add(at.id);
     }
-    scopes.push(null);
-    return scopes;
+    for (const visitedId of visited) acyclic.add(visitedId);
   }
   for (const edge of graph.edges) {
-    const targets = new Set(getAncestorScopes(edge.targetId));
-    const scope = getAncestorScopes(edge.sourceId).find((ancestor) => targets.has(ancestor)) ?? null;
+    const source = nodesById.get(edge.sourceId);
+    const target = nodesById.get(edge.targetId);
+    const sourceScope = source?.parentId ?? null;
+    const targetScope = target?.parentId ?? null;
+    // Mermaid draws a state in the last block that mentions it, except for the
+    // top level. So an edge between blocks is written there, unless it has a
+    // `[*]`, which means the start or end of the block it is written in.
+    const scope = source?.data?.isStart
+      ? sourceScope
+      : target?.data?.isEnd || sourceScope === targetScope
+        ? targetScope
+        : null;
     const entries = edgesByScope.get(scope) ?? [];
-    entries.push(edge); edgesByScope.set(scope, entries);
+    entries.push(edge);
+    edgesByScope.set(scope, entries);
+    if (sourceScope === scope) referencedByEdge.add(edge.sourceId);
+    if (targetScope === scope) referencedByEdge.add(edge.targetId);
   }
   function writeEdges(parentId: string | null, indent: string) {
     for (const edge of edgesByScope.get(parentId) ?? []) {
@@ -613,11 +623,19 @@ export function toMermaidState(graph: MermaidStateGraph): string {
       if (!declared && !referencedByEdge.has(node.id)) {
         lines.push(`${indent}${node.id}`);
       }
+    }
+    if (parentId !== null) {
+      writeEdges(parentId, indent);
+      writeNotes(parentId, indent);
+    }
+  }
 
-      // Emit notes
+  // Mermaid 11 cannot draw a note on a state that is only mentioned after it.
+  function writeNotes(parentId: string | null, indent: string) {
+    for (const node of childrenMap.get(parentId) ?? []) {
       if (node.data?.notes) {
         for (const note of node.data.notes) {
-          if (note.format === 'block' || note.text.includes('\n')) {
+          if (note.format === 'block' || /[\n:]/.test(note.text)) {
             lines.push(`${indent}note ${note.position} of ${node.id}`);
             for (const noteLine of note.text.split('\n')) {
               lines.push(`${indent}    ${escapeMermaidLabel(noteLine)}`);
@@ -631,7 +649,6 @@ export function toMermaidState(graph: MermaidStateGraph): string {
         }
       }
     }
-    if (parentId !== null) writeEdges(parentId, indent);
   }
 
   writeNodes(null, '    ');
@@ -647,6 +664,7 @@ export function toMermaidState(graph: MermaidStateGraph): string {
 
   // Root transitions stay outside composite declarations.
   writeEdges(null, '    ');
+  writeNotes(null, '    ');
 
   // Emit classDefs
   const gd = graph.data;

@@ -363,3 +363,13 @@ export function createGraphFromMachine<T extends MachineGraphLogic>(
     subscription?.unsubscribe();
   }
 }
+
+export { fromMachine, toMachineJSON } from "./state-diagram";
+export type {
+  StateInvokeJSON,
+  StateJSON,
+  StateMachineJSON,
+  StateMachineSource,
+  StateTransitionJSON,
+  StateTransitionsJSON,
+} from "./state-diagram";

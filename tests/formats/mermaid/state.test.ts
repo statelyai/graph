@@ -6,6 +6,39 @@ import {
 import { getFormatSupportEntry } from '../../../src/formats/support';
 
 describe('Mermaid State Diagram Converter', () => {
+  // Mermaid draws a state in the last nested block that mentions it.
+  it('writes transitions between blocks at the top level', () => {
+    const source = `stateDiagram-v2
+    state outer {
+        state P {
+            state l {
+                x
+            }
+            --
+            state r {
+                y
+            }
+        }
+        z
+    }
+    z --> x : IN
+    x --> y : ACROSS`;
+    const text = toMermaidState(fromMermaidState(source));
+    expect(text).toBe(source);
+  });
+
+  it('writes notes after their state, in a block when they have a colon', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      a --> b
+      note right of a : first`);
+    graph.nodes[0].data.notes![0].text = 'first: go';
+    expect(toMermaidState(graph)).toBe(`stateDiagram-v2
+    a --> b
+    note right of a
+        first: go
+    end note`);
+  });
+
   describe('fromMermaidState()', () => {
     it('keeps choice types on quoted state aliases', () => {
       const graph = fromMermaidState(`stateDiagram-v2
