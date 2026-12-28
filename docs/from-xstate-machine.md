@@ -2,6 +2,8 @@
 
 `@statelyai/graph/xstate` turns an XState machine into a plain `Graph`: every reachable snapshot becomes a node, every `(snapshot, event)` step becomes an edge. Use it to compute test paths, coverage targets, or visualizations from a machine.
 
+To draw the machine itself, or to create a machine from a diagram, see [State diagrams](#state-diagrams).
+
 ## Install
 
 `xstate` is an optional peer dependency (v5 or v6 alpha):
@@ -195,3 +197,72 @@ initial microstep transitions, and whether transition attribution was available.
 These are observed behavioral edges for supplied event cases. Complete source
 transition coverage additionally needs an independently extracted obligation
 universe; a sampled graph cannot supply that denominator by itself.
+
+## State diagrams
+
+`fromMachine` and `toMachineJSON` convert between a machine and a state diagram graph, the kind that the [Mermaid](https://mermaid.js.org/syntax/stateDiagram.html) converter reads and writes. They convert the states and transitions as written and do not run the machine.
+
+```ts
+import { createMachine, machineFromJSON } from 'xstate'; // v6
+import { fromMermaidState, toMermaidState } from '@statelyai/graph/mermaid';
+import { fromMachine, toMachineJSON } from '@statelyai/graph/xstate';
+
+const machine = createMachine({
+  initial: 'idle',
+  states: {
+    idle: { on: { START: { target: 'running' } } },
+    running: { after: { 1000: { target: 'idle' } } },
+  },
+});
+
+const text = toMermaidState(fromMachine(machine));
+// stateDiagram-v2
+//     [*] --> idle
+//     idle --> running : START
+//     running --> idle : after 1000ms
+
+const sameMachine = machineFromJSON(toMachineJSON(fromMermaidState(text)));
+```
+
+`fromMachine` accepts a v5 or v6 machine, its config, or machine JSON. `toMachineJSON` returns JSON for `machineFromJSON` in XState v6. Forks and joins need an XState version that has `type: 'fork'` and `type: 'join'`. The types of earlier v6 versions do not accept the result of `toMachineJSON`, so cast it there: `toMachineJSON(graph) as MachineJSON`.
+
+| Mermaid | XState |
+|---|---|
+| `[*] --> a` | `initial: 'a'` |
+| `a --> [*]`, the only transition of `a` | `type: 'final'` |
+| `state a { … }` | nested `states` |
+| `--` inside a composite state | regions of `type: 'parallel'` |
+| `<<fork>>`, `<<join>>`, `<<choice>>` | `type: 'fork'`, `'join'`, `'choice'` |
+| `state "H" as h`, `state "H*" as h` | shallow, deep `type: 'history'` |
+| `a --> b : GO [isReady] / save` | event, guard and actions |
+| `a --> b : GO {"valid":"yes"}` | `matches` |
+| `a --> b : GO [isOver {"limit":3}] / log {"level":"info"}` | `params` of guards and actions |
+| `a --> b : after 5s` | `after` |
+| `a --> b : onDone(load)`, `onError(load)`, `onSnapshot(load)` | transition of the invoked actor `load` |
+| `a --> b : onDone(load as first)` | the same, for the actor with `id: 'first'` |
+| `a --> b : onTimeout(load) after 3s` | `timeout` and `onTimeout` of the invoked actor |
+| `state app { … }` with `class app machineRoot` | the machine itself, when it has transitions or regions |
+| `a --> b` | `always`, or done when `a` is a composite state |
+| `a --> a : GO` | `reenter: true` |
+| Note `Invokes load`, `Invokes load as first with {"id":1}` | an invoked actor and its `input` |
+| Other notes | `description` |
+
+A name in double quotes is always just a name. `fromMachine` adds the quotes where a name would mean something else, such as an event with the type `"onDone"` or a guard named `"else"`.
+
+An alias such as `state "Waiting for payment" as waiting` becomes a `description`. It becomes the key of the state if it is a single word, or if the id was made from it, as in `state "not ready" as not_ready`.
+
+Implement the guards, actions and actors by the names in the diagram:
+
+```ts
+const machine = machineFromJSON(json, {
+  guards: { 'n < 0': ({ context }) => context.n < 0 },
+});
+```
+
+A few diagrams need extra states or cannot be converted:
+
+- A fork and join without drawn regions get a parallel state around the states between them. A fork that enters no regions and whose branches do not lead to one join throws.
+- A choice that leads to a join goes through a state named `<choice>_to_<join>`, because a choice cannot target a join in XState.
+- A choice with more than one branch without a label throws.
+
+A diagram does not show everything about a machine. `fromMachine` leaves out context, entry and exit actions, tags, `reenter`, metadata, and `params` and `input` that are functions. A target that only a function returns is unknown, so the state gets a note such as `GO: the target is chosen in code`. Transitions without a target also become notes.

@@ -6,6 +6,39 @@ import {
 import { getFormatSupportEntry } from '../../../src/formats/support';
 
 describe('Mermaid State Diagram Converter', () => {
+  // Mermaid draws a state in the last nested block that mentions it.
+  it('writes transitions between blocks at the top level', () => {
+    const source = `stateDiagram-v2
+    state outer {
+        state P {
+            state l {
+                x
+            }
+            --
+            state r {
+                y
+            }
+        }
+        z
+    }
+    z --> x : IN
+    x --> y : ACROSS`;
+    const text = toMermaidState(fromMermaidState(source));
+    expect(text).toBe(source);
+  });
+
+  it('writes notes after their state, in a block when they have a colon', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      a --> b
+      note right of a : first`);
+    graph.nodes[0].data.notes![0].text = 'first: go';
+    expect(toMermaidState(graph)).toBe(`stateDiagram-v2
+    a --> b
+    note right of a
+        first: go
+    end note`);
+  });
+
   describe('fromMermaidState()', () => {
     it('keeps choice types on quoted state aliases', () => {
       const graph = fromMermaidState(`stateDiagram-v2
@@ -887,5 +920,83 @@ stateDiagram-v2
       expect(output).not.toContain('Active_region_1');
       expect(output).toContain('--');
     });
+  });
+
+  it('keeps the order of transitions that leave a block and end it', () => {
+    const text = `stateDiagram-v2
+      state C {
+        S --> T : f
+        S --> [*] : e
+      }
+      C --> S : back`;
+    const graph = fromMermaidState(text);
+    // `S --> X : e [g1]` comes before the end, and leaves the block.
+    const end = graph.edges.findIndex((edge) => edge.label === 'e');
+    graph.nodes.push({ ...graph.nodes.find((node) => node.id === 'T')!, id: 'X', label: 'X', parentId: null });
+    graph.edges.splice(end, 0, { ...graph.edges[end], id: 'leave', targetId: 'X', label: 'e [g1]' });
+
+    const result = fromMermaidState(toMermaidState(graph));
+    expect(
+      result.edges.filter((edge) => edge.sourceId === 'S').map((edge) => edge.label),
+    ).toEqual(['f', 'e [g1]', 'e']);
+    const getStates = (nodes: typeof graph.nodes) =>
+      nodes.filter((node) => !node.data.isEnd).map((node) => node.id);
+    expect(getStates(result.nodes)).toEqual(getStates(graph.nodes));
+    const parents = Object.fromEntries(result.nodes.map((node) => [node.id, node.parentId]));
+    expect(parents).toMatchObject({ S: 'C', T: 'C', X: null });
+    expect(result.nodes.find((node) => node.data.isEnd)!.parentId).toBe('C');
+  });
+
+  it('keeps the order of transitions after the end that follows a leaving one', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      state C {
+        S --> [*] : e [g2]
+        S --> T : e
+        S --> [*] : f
+        state D {
+          x --> y
+        }
+      }`);
+    const end = graph.edges.find((edge) => edge.label === 'e [g2]')!;
+    graph.edges.unshift({ ...end, id: 'leave', targetId: 'x', label: 'e [g1]' });
+    const result = fromMermaidState(toMermaidState(graph));
+    expect(
+      result.edges.filter((edge) => edge.sourceId === 'S').map((edge) => edge.label),
+    ).toEqual(['e [g1]', 'e [g2]', 'e', 'f']);
+  });
+
+  it('keeps the order of states in a block without a start', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      state C {
+        note right of A : first
+        B --> B : b
+        A --> A : a
+      }`);
+    const result = fromMermaidState(toMermaidState(graph));
+    expect(result.nodes.map((node) => node.id)).toEqual(['C', 'A', 'B']);
+  });
+
+  it('assigns classes to states with names of object members', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      constructor --> b
+      class constructor bold`);
+    expect(graph.nodes[0].data.classes).toEqual(['bold']);
+  });
+
+  it.each(['my-state', '1st', 'état', 'e\u0301tat'])('keeps the parent of %s when its edges leave the block', (id) => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      state C {
+        ${id} --> D
+        state D {
+          x --> y
+        }
+      }
+      ${id} --> x`);
+    const result = fromMermaidState(toMermaidState(graph));
+    const getParent = (from: typeof graph) => from.nodes.find((node) => node.id === id)?.parentId;
+    expect(getParent(graph)).toBe('C');
+    expect(getParent(result)).toBe('C');
+    graph.edges = graph.edges.filter((edge) => edge.targetId !== 'D');
+    expect(getParent(fromMermaidState(toMermaidState(graph)))).toBe('C');
   });
 });
