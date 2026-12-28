@@ -5,7 +5,7 @@ Plain JSON-serializable graph library. No classes (except optional `GraphInstanc
 ## Commands
 
 ```bash
-CI=1 pnpm verify         # full local/CI gate; without CI=1 the tests stay in watch mode
+pnpm verify              # full local/CI gate
 pnpm test --run          # run tests
 pnpm typecheck           # tsc --noEmit for src
 pnpm typecheck:repo      # tsc --noEmit for src/tests/scripts
