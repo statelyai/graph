@@ -438,7 +438,7 @@ export function fromMermaidState(input: string): MermaidStateGraph {
     }
 
     // Bare state name (with optional :::className)
-    const bareMatch = line.match(/^([\p{L}\p{N}_][\p{L}\p{N}_.-]*)(?::::([\w]+))?$/u);
+    const bareMatch = line.match(/^([\p{L}\p{M}\p{N}_][\p{L}\p{M}\p{N}_.-]*)(?::::([\w]+))?$/u);
     if (bareMatch) {
       const node = ensureNode(bareMatch[1]);
       if (bareMatch[2]) {
@@ -539,31 +539,31 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     }
     for (const visitedId of visited) acyclic.add(visitedId);
   }
-  // An edge to the end of a block has to stay in it, so the edges of the same
-  // state before it are written before the block if one of them leaves it.
-  // Mermaid cannot keep the place of an edge that leaves between two ends.
-  const lastEnds = new Map<string, StateEdge>();
-  const leavesBeforeEnd = new Set<string>();
-  const leaves = new Set<string>();
+  // An edge to the end of a block has to stay in it. So if an edge of the same
+  // state leaves the block before that, it is written before the block, as are
+  // the edges ahead of it. Mermaid cannot keep the place of an edge that leaves
+  // between two ends.
+  const leaving = new Map<string, StateEdge>();
+  const lastEarlyEdges = new Map<string, StateEdge>();
   for (const edge of graph.edges) {
     const scope = nodesById.get(edge.sourceId)?.parentId ?? null;
     const target = nodesById.get(edge.targetId);
     if (scope === null) continue;
     if (!target?.data?.isEnd) {
-      if ((target?.parentId ?? null) !== scope) leaves.add(edge.sourceId);
+      if ((target?.parentId ?? null) !== scope) leaving.set(edge.sourceId, edge);
     } else if (target.parentId === scope) {
-      lastEnds.set(edge.sourceId, edge);
-      if (leaves.has(edge.sourceId)) leavesBeforeEnd.add(edge.sourceId);
+      const leavingEdge = leaving.get(edge.sourceId);
+      if (leavingEdge) lastEarlyEdges.set(edge.sourceId, leavingEdge);
     }
   }
   const earlyEdges: StateEdge[] = [];
   for (const edge of graph.edges) {
     const source = nodesById.get(edge.sourceId);
     const target = nodesById.get(edge.targetId);
-    if (lastEnds.get(edge.sourceId) === edge) {
-      leavesBeforeEnd.delete(edge.sourceId);
-    } else if (leavesBeforeEnd.has(edge.sourceId) && !target?.data?.isEnd) {
+    const lastEarlyEdge = lastEarlyEdges.get(edge.sourceId);
+    if (lastEarlyEdge && !target?.data?.isEnd) {
       earlyEdges.push(edge);
+      if (edge === lastEarlyEdge) lastEarlyEdges.delete(edge.sourceId);
       continue;
     }
     const sourceScope = source?.parentId ?? null;
@@ -587,6 +587,41 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     if (sourceScope === scope) referencedByEdge.add(edge.sourceId);
     if (targetScope === scope) referencedByEdge.add(edge.targetId);
   }
+  // Description is authoritative; a distinct label falls back to the
+  // description form so it is not dropped on emit.
+  const getDescription = (node: StateNode) =>
+    node.data?.description ??
+    (node.label && node.label !== node.id ? node.label : undefined);
+
+  // Without a start, the first state is where the block starts. So its states
+  // are declared if its edges mention them in another order.
+  for (const [parentId, nodes] of childrenMap) {
+    const children = nodes.filter(
+      (node) => !node.data?.isEnd && !isParallelRegionNode(node, nodesById),
+    );
+    if (
+      children.some((node) => node.data?.isStart) ||
+      (parentId === null && graph.initialNodeId)
+    ) {
+      continue;
+    }
+    const mentioned = new Set<string>();
+    for (const node of children) {
+      const isDeclared =
+        isParent.has(node.id) ||
+        getDescription(node) ||
+        (node.data?.stateType && node.data.stateType !== 'parallel');
+      if (isDeclared || !referencedByEdge.has(node.id)) mentioned.add(node.id);
+    }
+    for (const edge of edgesByScope.get(parentId) ?? []) {
+      mentioned.add(edge.sourceId).add(edge.targetId);
+    }
+    const ids = new Set(children.map((node) => node.id));
+    const order = [...mentioned].filter((id) => ids.has(id));
+    if (children.some((node, index) => node.id !== order[index])) {
+      for (const { id } of children) referencedByEdge.delete(id);
+    }
+  }
   function writeEdges(edges: StateEdge[] = [], indent: string) {
     for (const edge of edges) {
       const sourceNode = nodesById.get(edge.sourceId);
@@ -607,11 +642,7 @@ export function toMermaidState(graph: MermaidStateGraph): string {
       // Skip region nodes (emitted by their parallel parent)
       if (isParallelRegionNode(node, nodesById)) continue;
 
-      // Description is authoritative; a distinct label falls back to the
-      // description form so it is not dropped on emit.
-      const description =
-        node.data?.description ??
-        (node.label && node.label !== node.id ? node.label : undefined);
+      const description = getDescription(node);
 
       let declared = false;
       if (node.data?.stateType && node.data.stateType !== 'parallel') {

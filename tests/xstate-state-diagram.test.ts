@@ -818,6 +818,36 @@ describe('machines that were converted to Mermaid and back', () => {
     });
   });
 
+  it('keep history states that are named like their marker', () => {
+    const states = {
+      a: {},
+      H: { type: 'history', history: 'shallow', target: 'a' },
+    };
+    const json = { initial: 'p', states: { p: { initial: 'a', states } } };
+    expect(convert(json)).toEqual(json);
+  });
+
+  it('keep state keys that match the id of another state', () => {
+    const json = { initial: 'a b', states: { 'a b': {}, a_b: {}, a_b_2: {} } };
+    expect(convert(json)).toEqual(json);
+  });
+
+  it('keep actor ids that match the actor source', () => {
+    const json = {
+      initial: 'a',
+      states: {
+        a: {
+          invoke: [
+            { id: 'load', src: 'load', onDone: { target: 'b' } },
+            { src: 'load', onDone: { target: 'b' } },
+          ],
+        },
+        b: {},
+      },
+    };
+    expect(convert(json)).toEqual(json);
+  });
+
   it('keep descriptions that are worded like invoked actors', () => {
     const description = 'Invokes load with {"n":3}';
     const json = {

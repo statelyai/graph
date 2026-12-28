@@ -947,6 +947,35 @@ stateDiagram-v2
     expect(result.nodes.find((node) => node.data.isEnd)!.parentId).toBe('C');
   });
 
+  it('keeps the order of transitions after the end that follows a leaving one', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      state C {
+        S --> [*] : e [g2]
+        S --> T : e
+        S --> [*] : f
+        state D {
+          x --> y
+        }
+      }`);
+    const end = graph.edges.find((edge) => edge.label === 'e [g2]')!;
+    graph.edges.unshift({ ...end, id: 'leave', targetId: 'x', label: 'e [g1]' });
+    const result = fromMermaidState(toMermaidState(graph));
+    expect(
+      result.edges.filter((edge) => edge.sourceId === 'S').map((edge) => edge.label),
+    ).toEqual(['e [g1]', 'e [g2]', 'e', 'f']);
+  });
+
+  it('keeps the order of states in a block without a start', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      state C {
+        note right of A : first
+        B --> B : b
+        A --> A : a
+      }`);
+    const result = fromMermaidState(toMermaidState(graph));
+    expect(result.nodes.map((node) => node.id)).toEqual(['C', 'A', 'B']);
+  });
+
   it('assigns classes to states with names of object members', () => {
     const graph = fromMermaidState(`stateDiagram-v2
       constructor --> b
@@ -954,7 +983,7 @@ stateDiagram-v2
     expect(graph.nodes[0].data.classes).toEqual(['bold']);
   });
 
-  it.each(['my-state', '1st', 'état'])('keeps the parent of %s when its edges leave the block', (id) => {
+  it.each(['my-state', '1st', 'état', 'e\u0301tat'])('keeps the parent of %s when its edges leave the block', (id) => {
     const graph = fromMermaidState(`stateDiagram-v2
       state C {
         ${id} --> D

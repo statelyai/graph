@@ -531,7 +531,7 @@ function getActors(config: any): MachineActor[] {
   for (const invoke of invokes) {
     const src =
       typeof invoke.src === 'string' ? invoke.src : (invoke.id ?? 'actor');
-    let id: string | undefined = invoke.id === src ? undefined : invoke.id;
+    let id: string | undefined = invoke.id;
     let text = getActorText(src, id);
     if (actors.has(text)) {
       usedIds.add(src);
@@ -824,7 +824,7 @@ export function fromMachine(source: StateMachineSource): MermaidStateGraph {
     const label =
       history ?? (state.key === state.id ? state.key : getAliasText(state.key));
     const node = addNode(state.id!, parentId, label, {
-      ...(label !== state.id && { description: label }),
+      ...((history || label !== state.id) && { description: label }),
       ...(['choice', 'fork', 'join', 'parallel'].includes(type) && {
         stateType: type,
       }),
@@ -1425,23 +1425,34 @@ export function toMachineJSON(graph: MermaidStateGraph): StateMachineJSON {
       `_${base}`.endsWith(`_${name.replace(/\W+/g, '_')}`),
     );
   for (const { children } of new Set([root, ...states.values()])) {
+    const names = new Map<DiagramState, string>();
     for (const child of children) {
       const name = getStateText(child.node);
       if (
         name !== undefined &&
         child.kind !== 'history' &&
-        isKey(name, child.id) &&
-        children.every(
-          (other) =>
-            other === child ||
-            (other.key !== name &&
-              other.id !== name &&
-              getStateText(other.node) !== name),
-        )
+        isKey(name, child.id)
       ) {
-        child.key = name;
+        names.set(child, name);
       }
     }
+    // A state that loses its name takes its id, which can be a sibling's name.
+    let hasConflict = names.size > 0;
+    while (hasConflict) {
+      hasConflict = false;
+      const counts = new Map<string, number>();
+      for (const child of children) {
+        const key = names.get(child) ?? child.key;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      for (const [child, name] of names) {
+        if (counts.get(name)! > 1) {
+          names.delete(child);
+          hasConflict = true;
+        }
+      }
+    }
+    for (const [child, name] of names) child.key = name;
   }
 
   const actorNotes = new Set<unknown>();
