@@ -17,7 +17,7 @@ pnpm verify
 - `pnpm typecheck:repo`
 - `pnpm check:generated`
 - `pnpm check:conventions`
-- `pnpm test -- --run`
+- `pnpm test --run`
 - `pnpm build`
 - `pnpm validate:package`
 
