@@ -95,7 +95,7 @@ export function fromMermaidState(input: string): MermaidStateGraph {
   let graphDirection: MermaidStateGraph['direction'] | undefined;
   let initialNodeId: string | null = null;
   const classDefs: Record<string, Record<string, string>> = {};
-  const classAssignments: Record<string, string[]> = {};
+  const classAssignments: Record<string, string[]> = Object.create(null);
 
   // Parent stack for composite states
   const parentStack: (string | null)[] = [null];
@@ -539,9 +539,32 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     }
     for (const visitedId of visited) acyclic.add(visitedId);
   }
+  // An edge to the end of a block has to stay in it, so the edges of the same
+  // state before it are written before the block if one of them leaves it.
+  const lastEnds = new Map<string, StateEdge>();
+  const leavesBeforeEnd = new Set<string>();
+  const leaves = new Set<string>();
+  for (const edge of graph.edges) {
+    const scope = nodesById.get(edge.sourceId)?.parentId ?? null;
+    const target = nodesById.get(edge.targetId);
+    if (scope === null) continue;
+    if (!target?.data?.isEnd) {
+      if ((target?.parentId ?? null) !== scope) leaves.add(edge.sourceId);
+    } else if (target.parentId === scope) {
+      lastEnds.set(edge.sourceId, edge);
+      if (leaves.has(edge.sourceId)) leavesBeforeEnd.add(edge.sourceId);
+    }
+  }
+  const earlyEdges: StateEdge[] = [];
   for (const edge of graph.edges) {
     const source = nodesById.get(edge.sourceId);
     const target = nodesById.get(edge.targetId);
+    if (lastEnds.get(edge.sourceId) === edge) {
+      leavesBeforeEnd.delete(edge.sourceId);
+    } else if (leavesBeforeEnd.has(edge.sourceId) && !target?.data?.isEnd) {
+      earlyEdges.push(edge);
+      continue;
+    }
     const sourceScope = source?.parentId ?? null;
     const targetScope = target?.parentId ?? null;
     // Mermaid draws a state in the last block that mentions it, except for the
@@ -563,8 +586,8 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     if (sourceScope === scope) referencedByEdge.add(edge.sourceId);
     if (targetScope === scope) referencedByEdge.add(edge.targetId);
   }
-  function writeEdges(parentId: string | null, indent: string) {
-    for (const edge of edgesByScope.get(parentId) ?? []) {
+  function writeEdges(edges: StateEdge[] = [], indent: string) {
+    for (const edge of edges) {
       const sourceNode = nodesById.get(edge.sourceId);
       const targetNode = nodesById.get(edge.targetId);
       const sourceId = sourceNode?.data?.isStart ? '[*]' : edge.sourceId;
@@ -631,7 +654,7 @@ export function toMermaidState(graph: MermaidStateGraph): string {
       }
     }
     if (parentId !== null) {
-      writeEdges(parentId, indent);
+      writeEdges(edgesByScope.get(parentId), indent);
       writeNotes(parentId, indent);
     }
   }
@@ -657,6 +680,17 @@ export function toMermaidState(graph: MermaidStateGraph): string {
     }
   }
 
+  // Mermaid keeps the shape that a state has where it is first mentioned.
+  const earlyIds = new Set(
+    earlyEdges.flatMap((edge) => [edge.sourceId, edge.targetId]),
+  );
+  for (const id of earlyIds) {
+    const stateType = nodesById.get(id)?.data?.stateType;
+    if (stateType && stateType !== 'parallel') {
+      lines.push(`    state ${id} <<${stateType}>>`);
+    }
+  }
+  writeEdges(earlyEdges, '    ');
   writeNodes(null, '    ');
 
   // Synthesize a top-level initial transition from graph.initialNodeId,
@@ -669,7 +703,7 @@ export function toMermaidState(graph: MermaidStateGraph): string {
   }
 
   // Root transitions stay outside composite declarations.
-  writeEdges(null, '    ');
+  writeEdges(edgesByScope.get(null), '    ');
   writeNotes(null, '    ');
 
   // Emit classDefs

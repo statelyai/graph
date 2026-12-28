@@ -224,7 +224,7 @@ const text = toMermaidState(fromMachine(machine));
 const sameMachine = machineFromJSON(toMachineJSON(fromMermaidState(text)));
 ```
 
-`fromMachine` accepts a v5 or v6 machine, its config, or machine JSON. `toMachineJSON` returns JSON for `machineFromJSON` in XState v6. Forks and joins need an XState version that has `type: 'fork'` and `type: 'join'`.
+`fromMachine` accepts a v5 or v6 machine, its config, or machine JSON. `toMachineJSON` returns JSON for `machineFromJSON` in XState v6. Forks and joins need an XState version that has `type: 'fork'` and `type: 'join'`. The types of earlier v6 versions do not accept the result of `toMachineJSON`, so cast it there: `toMachineJSON(graph) as MachineJSON`.
 
 | Mermaid | XState |
 |---|---|
@@ -236,6 +236,7 @@ const sameMachine = machineFromJSON(toMachineJSON(fromMermaidState(text)));
 | `state "H" as h`, `state "H*" as h` | shallow, deep `type: 'history'` |
 | `a --> b : GO [isReady] / save` | event, guard and actions |
 | `a --> b : GO {"valid":"yes"}` | `matches` |
+| `a --> b : GO [isOver {"limit":3}] / log {"level":"info"}` | `params` of guards and actions |
 | `a --> b : after 5s` | `after` |
 | `a --> b : onDone(load)`, `onError(load)`, `onSnapshot(load)` | transition of the invoked actor `load` |
 | `a --> b : onDone(load as first)` | the same, for the actor with `id: 'first'` |
@@ -243,7 +244,12 @@ const sameMachine = machineFromJSON(toMachineJSON(fromMermaidState(text)));
 | `state app { … }` with `class app machineRoot` | the machine itself, when it has transitions or regions |
 | `a --> b` | `always`, or done when `a` is a composite state |
 | `a --> a : GO` | `reenter: true` |
-| Notes | `description` |
+| Note `Invokes load`, `Invokes load as first with {"id":1}` | an invoked actor and its `input` |
+| Other notes | `description` |
+
+A name in double quotes is always just a name. `fromMachine` adds the quotes where a name would mean something else, such as an event with the type `"onDone"` or a guard named `"else"`.
+
+An alias such as `state "Waiting for payment" as waiting` becomes a `description`. It becomes the key of the state if it is a single word, or if the id was made from it, as in `state "not ready" as not_ready`.
 
 Implement the guards, actions and actors by the names in the diagram:
 
@@ -259,4 +265,4 @@ A few diagrams need extra states or cannot be converted:
 - A choice that leads to a join goes through a state named `<choice>_to_<join>`, because a choice cannot target a join in XState.
 - A choice with more than one branch without a label throws.
 
-A diagram does not show everything about a machine. `fromMachine` leaves out context, entry and exit actions, tags, `reenter` and metadata. A target that only a function returns is unknown, so the state gets a note such as `GO: the target is chosen in code`. Transitions without a target and invoked actors without transitions also become notes.
+A diagram does not show everything about a machine. `fromMachine` leaves out context, entry and exit actions, tags, `reenter`, metadata, and `params` and `input` that are functions. A target that only a function returns is unknown, so the state gets a note such as `GO: the target is chosen in code`. Transitions without a target also become notes.

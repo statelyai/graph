@@ -571,4 +571,262 @@ describe('machines that were converted to Mermaid and back', () => {
       'needs a delay, such as "onTimeout(load) after 1000ms"',
     );
   });
+
+  const convert = (json: any) => toMachineJSON(fromMermaidState(toText(json)));
+
+  it('keep names that look like other parts of a label', () => {
+    const events = [
+      'onDone',
+      'onError',
+      'onTimeout',
+      'always',
+      'after 2s',
+      'onDone(load)',
+      'a / b',
+      'a [b]',
+      'a [b',
+      'a {"b":1}',
+      '"quoted"',
+      ' padded ',
+      'constructor',
+      'plain.event-1',
+    ];
+    const names = ['else', 'a, b', 'a] / b', 'a / b', '[x]', '"', 'x {"n":1}', 'n < 0'];
+    const targets = names.map((name) => ({
+      target: 'b',
+      guard: { type: name },
+      actions: [{ type: name }, { type: 'last' }],
+    }));
+    const json = {
+      initial: 'a',
+      states: {
+        a: {
+          on: Object.fromEntries(events.map((event) => [event, targets])),
+          after: { '2s': { target: 'b' }, 'my delay]': { target: 'b' } },
+          invoke: [
+            { id: 'a as b', src: 'x) after 2', onDone: { target: 'b' } },
+          ],
+        },
+        b: {
+          type: 'choice',
+          choice: [
+            ...names.map((type) => ({ when: { type }, target: 'c' })),
+            { target: 'c' },
+          ],
+        },
+        c: {},
+      },
+    };
+    expect(convert(json)).toEqual(json);
+    expect(toText(json)).toContain('a --> b : plain.event-1 [a / b] / a / b, last');
+  });
+
+  it('take literal events that are named like special labels', () => {
+    const json = {
+      initial: 'a',
+      states: {
+        a: { on: { onDone: { target: 'b' } } },
+        b: { on: { 'after 2s': { target: 'c' } } },
+        c: { on: { constructor: { target: 'd' } } },
+        d: {},
+      },
+    };
+    const events = [{ type: 'onDone' }, { type: 'after 2s' }, { type: 'constructor' }];
+    expectSame(getRuns(json, events), { value: 'd', status: 'active' });
+  });
+
+  it('keep the parameters of guards and actions', () => {
+    const guard = { type: 'isThree', params: { n: 3, text: '] / x, y' } };
+    const json = {
+      initial: 'a',
+      states: {
+        a: {
+          on: {
+            GO: [
+              {
+                target: 'b',
+                guard,
+                actions: [
+                  { type: 'save', params: { deep: { list: [1, 2] } } },
+                  { type: 'log', params: 3 },
+                  { type: '@xstate.raise', event: { type: 'NEXT' } },
+                ],
+              },
+              { target: 'a' },
+            ],
+          },
+        },
+        b: { on: { NEXT: { target: 'c' } } },
+        c: { type: 'choice', choice: [{ when: guard, target: 'd' }, { target: 'a' }] },
+        d: {},
+      },
+    };
+    expect(convert(json).states).toMatchObject({
+      a: { on: { GO: [json.states.a.on.GO[0], {}] } },
+      c: json.states.c,
+    });
+    const calls: any[] = [];
+    const sources = {
+      guards: { isThree: (_: any, params: any) => params?.n === 3 },
+      actions: {
+        save: (params: any) => calls.push(params),
+        log: (params: any) => calls.push(params),
+      },
+    };
+    expectSame(getRuns(json, [{ type: 'GO' }], sources), {
+      value: 'd',
+      status: 'active',
+    });
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(2)).toEqual(calls.slice(0, 2));
+  });
+
+  it('keep the input of invoked actors', () => {
+    const invoke = [
+      { src: 'other' },
+      { id: 'first', src: 'load', input: { n: 3 }, onDone: { target: 'b' } },
+      { src: 'my load', input: 'text: "a"' },
+    ];
+    const json = { initial: 'a', states: { a: { invoke }, b: {} } };
+    expect(convert(json).states!.a).toEqual({ invoke });
+
+    const inputs: any[] = [];
+    const run = ({ input }: any) => {
+      inputs.push(input);
+      return new Promise(() => {});
+    };
+    const load = createAsyncLogic({ run });
+    getRuns(json, [], { actors: { load, 'my load': load, other: load } });
+    expect(inputs).toHaveLength(6);
+    expect(inputs.slice(3)).toEqual(inputs.slice(0, 3));
+  });
+
+  it('keep which state has to be done', () => {
+    const json = {
+      id: 'm',
+      initial: 'a',
+      on: { 'xstate.done.state': { target: '.b', matches: { stateId: 'a' } } },
+      states: {
+        a: {
+          id: 'a',
+          initial: 'one',
+          states: { one: { on: { GO: { target: 'f' } } }, f: { type: 'final' } },
+        },
+        b: {},
+      },
+    };
+    expectSame(getRuns(json, [{ type: 'GO' }]), { value: 'b', status: 'active' });
+  });
+
+  it('keep a machine that starts done', () => {
+    expectSame(getRuns({ id: 'm', type: 'final' }, []), {
+      value: {},
+      status: 'done',
+    });
+  });
+
+  it('can choose the machine itself', () => {
+    const json = {
+      id: 'm',
+      initial: 'a',
+      states: {
+        a: { on: { GO: { target: 'c' } } },
+        c: { type: 'choice', choice: [{ target: '#m' }] },
+      },
+    };
+    expectSame(getRuns(json, [{ type: 'GO' }]), { value: 'a', status: 'active' });
+  });
+
+  it('make room for the ids of regions', () => {
+    const regions = { x: { initial: 'one', states: { one: {} } }, y: {} };
+    const json = {
+      initial: 'p_region_0',
+      states: {
+        p_region_0: { type: 'parallel', states: { p_region_0_region_1: {}, z: {} } },
+        p: { type: 'parallel', states: regions, on: { GO: { target: 'p_region_0' } } },
+      },
+    };
+    const graph = fromMachine(json);
+    const ids = graph.nodes.map((node) => node.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const edge of graph.edges) {
+      expect(ids).toContain(edge.sourceId);
+      expect(ids).toContain(edge.targetId);
+    }
+    for (const node of graph.nodes) {
+      if (node.parentId) expect(ids).toContain(node.parentId);
+    }
+    expectSame(getRuns(json, [{ type: 'GO' }]), {
+      value: { p_region_0: { p_region_0_region_1: {}, z: {} } },
+      status: 'active',
+    });
+  });
+
+  it('keep state keys that are not diagram ids', () => {
+    const json = {
+      initial: 'a b',
+      states: {
+        'a b': { on: { GO: { target: '1/2' } } },
+        '1/2': { on: { GO: { target: 'inner' } } },
+        inner: { initial: 'end', states: { end: {}, 'a b': {} } },
+      },
+    };
+    expectSame(getRuns(json, []), { value: 'a b', status: 'active' });
+    expectSame(getRuns(json, [{ type: 'GO' }]), { value: '1/2', status: 'active' });
+    expectSame(getRuns(json, [{ type: 'GO' }, { type: 'GO' }]), {
+      value: { inner: 'end' },
+      status: 'active',
+    });
+    expect(Object.keys(convert(json).states!.inner.states!)).toEqual(['end', 'a b']);
+  });
+
+  it('keep a state that is named __proto__', () => {
+    const json = JSON.parse(
+      '{"initial":"__proto__","states":{"__proto__":{"on":{"GO":{"target":"b"}}},"b":{}}}',
+    );
+    expect(Object.keys(convert(json).states!)).toEqual(['__proto__', 'b']);
+    expectSame(getRuns(json, []), { value: '__proto__', status: 'active' });
+    expectSame(getRuns(json, [{ type: 'GO' }]), { value: 'b', status: 'active' });
+  });
+});
+
+describe('diagram graphs', () => {
+  it('keep text that describes a state apart from its key', () => {
+    expect(fromText('state "Waiting for a user" as s1').states).toEqual({
+      s1: { description: 'Waiting for a user' },
+    });
+  });
+
+  it('read an initial v5 state by its key', () => {
+    const machine = xstate.createMachine({
+      initial: 'a.b',
+      states: { 'a.b': {}, other: {} },
+    });
+    expect(toMachineJSON(fromMachine(machine)).initial).toBe('a.b');
+  });
+
+  it('use initial node ids without a drawn start', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      b --> a
+      state b {
+        x --> y
+      }`);
+    graph.initialNodeId = 'a';
+    graph.nodes.find((node) => node.id === 'b')!.initialNodeId = 'y';
+    expect(toMachineJSON(graph)).toMatchObject({
+      initial: 'a',
+      states: { b: { initial: 'y' } },
+    });
+  });
+
+  it('throw when states are inside each other', () => {
+    expect(() =>
+      fromText(`
+        state a {
+          state b {
+            a
+          }
+        }`),
+    ).toThrow('is inside a composite state that is inside itself');
+  });
 });

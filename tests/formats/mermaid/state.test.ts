@@ -921,4 +921,33 @@ stateDiagram-v2
       expect(output).toContain('--');
     });
   });
+
+  it('keeps the order of transitions that leave a block and end it', () => {
+    const text = `stateDiagram-v2
+      state C {
+        S --> T : f
+        S --> [*] : e
+      }
+      C --> S : back`;
+    const graph = fromMermaidState(text);
+    // `S --> X : e [g1]` comes before the end, and leaves the block.
+    const end = graph.edges.findIndex((edge) => edge.label === 'e');
+    graph.nodes.push({ ...graph.nodes.find((node) => node.id === 'T')!, id: 'X', label: 'X', parentId: null });
+    graph.edges.splice(end, 0, { ...graph.edges[end], id: 'leave', targetId: 'X', label: 'e [g1]' });
+
+    const result = fromMermaidState(toMermaidState(graph));
+    expect(
+      result.edges.filter((edge) => edge.sourceId === 'S').map((edge) => edge.label),
+    ).toEqual(['f', 'e [g1]', 'e']);
+    const parents = Object.fromEntries(result.nodes.map((node) => [node.id, node.parentId]));
+    expect(parents).toMatchObject({ S: 'C', T: 'C', X: null });
+    expect(result.nodes.find((node) => node.data.isEnd)!.parentId).toBe('C');
+  });
+
+  it('assigns classes to states with names of object members', () => {
+    const graph = fromMermaidState(`stateDiagram-v2
+      constructor --> b
+      class constructor bold`);
+    expect(graph.nodes[0].data.classes).toEqual(['bold']);
+  });
 });
