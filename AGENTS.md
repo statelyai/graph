@@ -6,7 +6,7 @@ Plain JSON-serializable graph library. No classes (except optional `GraphInstanc
 
 ```bash
 pnpm verify              # full local/CI gate
-pnpm test -- --run       # run tests
+pnpm test --run          # run tests
 pnpm typecheck           # tsc --noEmit for src
 pnpm typecheck:repo      # tsc --noEmit for src/tests/scripts
 pnpm check:conventions   # public API naming/deprecation checks
@@ -59,7 +59,7 @@ Generics order: `<TNodeData, TEdgeData, TGraphData, TPortData>`, shortened to `<
 - **`transforms.ts`** — `getFlattenedGraph()` (statechart decomposition)
 - **`formats/`** — DOT, GraphML, adjacency list, edge list
 - **`xstate/`** — `createGraphFromMachine()` (behavior), `fromMachine()`/`toMachineJSON()` (state diagram) XState adapter (`@statelyai/graph/xstate`, optional `xstate` peer)
-- **`indexing.ts`** — transparent WeakMap indexing, auto-rebuilt on access
+- **`indexing.ts`** — transparent WeakMap indexing; auto-rebuilt when arrays are replaced or lengths change (O(1) check per access). In-place *field* mutations require `invalidateIndex()`
 - **`types.ts`** — all type definitions
 
 ## Rules

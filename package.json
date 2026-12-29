@@ -91,7 +91,7 @@
     "typecheck:repo": "tsc --project tsconfig.repo.json",
     "check:generated": "tsx scripts/generate-json-schema.ts --check",
     "check:conventions": "tsx scripts/check-conventions.ts",
-    "verify": "pnpm typecheck && pnpm typecheck:repo && pnpm check:generated && pnpm check:conventions && pnpm test -- --run && pnpm build && pnpm verify:xstate-v6 && pnpm validate:package",
+    "verify": "pnpm typecheck && pnpm typecheck:repo && pnpm check:generated && pnpm check:conventions && pnpm test --run && pnpm build && pnpm verify:xstate-v6 && pnpm validate:package",
     "validate:package": "publint && tsx scripts/smoke-package.ts",
     "generate-schema": "tsx scripts/generate-json-schema.ts",
     "changeset": "changeset",
