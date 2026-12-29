@@ -1,5 +1,23 @@
 # @statelyai/graph
 
+## 2.8.0
+
+### Minor Changes
+
+- [#62](https://github.com/statelyai/graph/pull/62) [`ef665d3`](https://github.com/statelyai/graph/commit/ef665d3e24c5568c2fab4ce1d36a86ac2b3cf65b) Thanks [@davidkpiano](https://github.com/davidkpiano)! - Mermaid 13 support in `@statelyai/graph/mermaid`: new `agentflow`, `kanban` and `treeView-beta` converters (with document converters), `swimlane-beta` flowcharts, and embedded diagrams (`mermaid id["Title"]{ … }`) kept verbatim in flowcharts. Each is checked against Mermaid 13's own parser in the native tests.
+
+- [#66](https://github.com/statelyai/graph/pull/66) [`bbf69a5`](https://github.com/statelyai/graph/commit/bbf69a5778882b6b21307f618a62755abde2427f) Thanks [@davidkpiano](https://github.com/davidkpiano)! - Convert XState machines to and from Mermaid state diagrams, including forks, joins, choices, history states and parallel regions. `fromMachine()` in `@statelyai/graph/xstate` turns a v5 or v6 machine into a state diagram graph, and `toMachineJSON()` turns a state diagram graph into JSON for XState v6's `machineFromJSON()`.
+
+  ```ts
+  import { fromMermaidState, toMermaidState } from "@statelyai/graph/mermaid";
+  import { fromMachine, toMachineJSON } from "@statelyai/graph/xstate";
+
+  const text = toMermaidState(fromMachine(machine));
+  const json = toMachineJSON(fromMermaidState(text));
+  ```
+
+  `toMermaidState()` now writes transitions between two composite states at the top level, so Mermaid no longer draws their states in the wrong block. Transitions between parallel regions are no longer dropped, and notes that contain a colon are valid.
+
 ## 2.7.1
 
 ### Patch Changes
