@@ -1,5 +1,21 @@
 # @statelyai/graph
 
+## 2.9.0
+
+### Minor Changes
+
+- [#69](https://github.com/statelyai/graph/pull/69) [`7ccdf57`](https://github.com/statelyai/graph/commit/7ccdf57d3b16f2640d949920f1095d9991af5cf2) Thanks [@davidkpiano](https://github.com/davidkpiano)! - Unfinished Mermaid lines no longer become nodes. `a -->` used to add a node with an empty id, and `a[Open --> b` a node called `a[Open`. Flowchart, state, class, ER, sequence, block and mindmap lines that Mermaid cannot read are now kept in `graph.data.source.unknownStatements`, and the rest of the diagram is read as before.
+
+  Lines that were misread as extra nodes are now read correctly: `foo-->bar`, labels inside links (`a -- yes --- b`, `a == yes ==> b`, `a -. yes .-> b`), `a & b` without a link, `class A["Label"] {`, `A:::name`, `state a{`, and block links between shapes.
+
+  Flowchart nodes and requirements written without a label now have `label: null` instead of `''`, so DOT, GraphML and other exports show their id instead of an empty box. React Flow, Cytoscape.js and draw.io exports write the id as the label of any node without one, and DGML accepts such nodes. Flowchart ids that are Mermaid keywords, such as `end`, are written in a form Mermaid can read.
+
+  Flowchart and mindmap labels with brackets are written in quotes or escaped, since Mermaid refuses `a[Phase (draft)]`, and quoted subgraph titles are read without their quotes. An empty flowchart label is written as `a@{ label: "" }`, so it stays apart from a node without a label.
+
+### Patch Changes
+
+- [#68](https://github.com/statelyai/graph/pull/68) [`8853f49`](https://github.com/statelyai/graph/commit/8853f49ce7ce75c796299984b2989ac632da0ff1) Thanks [@davidkpiano](https://github.com/davidkpiano)! - The published JSON Schemas write a choice of plain types as `"type": ["string", "null"]` instead of an `anyOf` list. They accept the same documents as before.
+
 ## 2.8.0
 
 ### Minor Changes
