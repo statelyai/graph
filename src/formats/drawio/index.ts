@@ -229,7 +229,7 @@ function toRawDrawio(graph: Graph, options: DrawioExportOptions): string {
     if (node.parentId != null && !ids.has(node.parentId)) throw new Error('draw.io: missing parent');
     const geometry: Record<string, any> = { as: 'geometry' };
     for (const key of ['x', 'y', 'width', 'height']) if ((node as any)[key] !== undefined) { const value = (node as any)[key]; if (!Number.isFinite(value)) throw new Error('draw.io: nonfinite Graph geometry'); geometry[key] = value; }
-    cells.push({ kind: 'node', entity: node, wire: `<UserObject${getAttributeText({ id: ids.get(node.id), label: node.label ?? undefined })}><mxCell${getAttributeText({ vertex: 1, parent: node.parentId == null ? '1' : ids.get(node.parentId), style: getStyleString(node, false, graph) })}><mxGeometry${getAttributeText(geometry)}/></mxCell></UserObject>` });
+    cells.push({ kind: 'node', entity: node, wire: `<UserObject${getAttributeText({ id: ids.get(node.id), label: node.label ?? node.id })}><mxCell${getAttributeText({ vertex: 1, parent: node.parentId == null ? '1' : ids.get(node.parentId), style: getStyleString(node, false, graph) })}><mxGeometry${getAttributeText(geometry)}/></mxCell></UserObject>` });
   }
   graph.edges.forEach((edge, index) => {
     const points = edge.points?.map((point) => { if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) throw new Error('draw.io: nonfinite waypoint'); return `<mxPoint${getAttributeText(point)}/>`; }).join('');

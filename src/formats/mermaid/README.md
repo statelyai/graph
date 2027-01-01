@@ -18,7 +18,9 @@ Graph fields still lack a complete native encoding.
 <!-- source metadata behavior from src/formats/mermaid/shared.ts -->
 
 For the original eight codecs, unknown statements retained in `source.unknownStatements` are available for
-inspection, not silently treated as supported graph semantics. These codecs
+inspection, not silently treated as supported graph semantics. That includes unfinished
+statements: `a -->` or `a[Open --> b` adds no nodes or edges. A node written without a label
+has `label: null`, and every diagram type and format that shows labels shows its id. These codecs
 remain synchronous and dependency-free; frontmatter retention does not imply
 general YAML configuration evaluation. GitGraph interprets its scalar `mainBranchName` configuration; other frontmatter remains opaque. The additional profiles (including Mermaid 13's agentflow, kanban and treeView-beta) reject unsupported grammar instead of creating misleading nodes; their document converters retain the unprojectable source with diagnostics.
 

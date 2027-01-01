@@ -133,6 +133,12 @@ export const mermaidArchitectureDocumentConverter = createGraphDocumentConverter
 });
 export const mermaidRequirementDocumentConverter = createGraphDocumentConverter({
   format: 'mermaid/requirement', codec: { from: fromMermaidRequirement, to: toMermaidRequirement },
+  project(source) {
+    const graph = fromMermaidRequirement(source);
+    // Clearing the text deletes its field, so an edit to '' and no text are the same source.
+    for (const node of graph.nodes) node.label ??= '';
+    return { graph };
+  },
   patch(context) {
     const spans: GraphDocumentTextSpan[] = []; let id: string | undefined;
     for (const line of getGraphDocumentTextLines(context.source, '%%')) {

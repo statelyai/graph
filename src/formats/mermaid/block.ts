@@ -56,7 +56,11 @@ const BLOCK_SHAPES: [string, string, string][] = [
   ['[', ']', 'rectangle'],
 ];
 
-function parseBlockNode(text: string): { id: string; label: string; shape?: string; span?: number } | null {
+// `space` leaves a gap, and the rest only start statements.
+const BLOCK_KEYWORDS = new Set(['space', 'columns', 'style', 'classDef', 'class', 'end']);
+const BLOCK_ID = /^(?!.*--)[\p{L}\p{N}_][\p{L}\p{N}_.-]*$/u;
+
+function parseBlockNode(text: string): { id: string; label?: string; shape?: string; span?: number } | null {
   const spanMatch = text.match(/:(\d+)$/);
   const span = spanMatch ? Number(spanMatch[1]) : undefined;
   if (spanMatch) text = text.slice(0, spanMatch.index);
@@ -64,15 +68,41 @@ function parseBlockNode(text: string): { id: string; label: string; shape?: stri
     const idx = text.indexOf(opener);
     if (idx < 0) continue;
     const id = text.slice(0, idx).trim();
-    if (!/^[\p{L}\p{N}_-]+$/u.test(id)) continue;
-    if (!text.endsWith(closer)) continue;
+    if (!BLOCK_ID.test(id)) continue;
+    if (!text.endsWith(closer) || text.length < idx + opener.length + closer.length) continue;
     const label = text.slice(idx + opener.length, text.length - closer.length).trim();
+    if (isClosedEarly(label, opener.at(-1)!, closer[0])) return null;
     return { id, label: unescapeMermaidLabel(label.replace(/^"([\s\S]*)"$/, '$1')), shape: shapeName, ...(span !== undefined && { span }) };
   }
-  if (/^[a-zA-Z_][\w]*$/.test(text.trim())) {
-    return { id: text.trim(), label: '', shape: undefined, ...(span !== undefined && { span }) };
+  const id = text.trim();
+  if (BLOCK_ID.test(id) && !BLOCK_KEYWORDS.has(id)) {
+    return { id, ...(span !== undefined && { span }) };
   }
   return null;
+}
+
+/** Whether the shape ends before the last closer, as in `a[A] b[B]`. */
+function isClosedEarly(label: string, opener: string, closer: string): boolean {
+  let depth = 0;
+  for (const char of label.replace(/"[^"]*"/g, '')) {
+    if (char === opener) depth++;
+    else if (char === closer && --depth < 0) return true;
+  }
+  return false;
+}
+
+const BLOCK_ARROW = /<-->|-->|---|==>|-\.->/g;
+
+/** Reads `a --> b`; each side must be a whole block, so an arrow inside a label is skipped. */
+function getParsedBlockEdge(line: string) {
+  for (const arrow of line.matchAll(BLOCK_ARROW)) {
+    const labeled = line.slice(0, arrow.index).match(/^(.*\S)\s*--\s*"([^"]*)"\s*$/);
+    const piped = line.slice(arrow.index + arrow[0].length).match(/^\s*(?:\|([^|]*)\|)?([\s\S]*)$/)!;
+    const source = parseBlockNode((labeled ? labeled[1] : line.slice(0, arrow.index)).trim());
+    const target = parseBlockNode(piped[2].trim());
+    if (source && target) return { source, target, token: arrow[0], label: (labeled?.[2] ?? piped[1])?.trim() };
+  }
+  return undefined;
 }
 
 /**
@@ -99,7 +129,6 @@ export function fromMermaidBlock(input: string): MermaidBlockGraph {
 
   const nodeMap = new Map<string, BlockNode>();
   const edges: GraphEdge<BlockEdgeData>[] = [];
-  let edgeCounter = 0;
   let columns: number | undefined;
 
   // Parent stack for nested blocks
@@ -118,14 +147,26 @@ export function fromMermaidBlock(input: string): MermaidBlockGraph {
         ...(shape && { shape }),
       });
     }
-    return nodeMap.get(id)!;
+    const node = nodeMap.get(id)!;
+    if (label !== undefined) node.label = label;
+    if (shape) node.shape = shape;
+    return node;
+  }
+
+  function ensureParsedNode({ id, label, shape, span }: NonNullable<ReturnType<typeof parseBlockNode>>): void {
+    const node = ensureNode(id, label, shape);
+    if (span !== undefined) node.data.span = span;
+  }
+
+  function addUnknownStatement(line: string): void {
+    ((source ??= {}).unknownStatements ??= []).push(line);
   }
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
     const styleMatch = line.match(/^style\s+(\S+)\s+(.+)$/);
-    if (styleMatch) {
+    if (styleMatch && BLOCK_ID.test(styleMatch[1])) {
       const style: Record<string, string> = Object.create(null);
       for (const property of styleMatch[2].split(',')) {
         const index = property.indexOf(':');
@@ -134,8 +175,8 @@ export function fromMermaidBlock(input: string): MermaidBlockGraph {
       ensureNode(styleMatch[1]).style = style;
       continue;
     }
-    if (/^(?:columns\s+(?!\d)|classDef\s|class\s|space(?:\s|:|$))/.test(line)) {
-      ((source ??= {}).unknownStatements ??= []).push(line);
+    if (/^(?:columns(?:\s+(?!\d)|$)|(?:style|classDef|class)(?:\s|$))/.test(line)) {
+      addUnknownStatement(line);
       continue;
     }
 
@@ -153,6 +194,12 @@ export function fromMermaidBlock(input: string): MermaidBlockGraph {
       const blockId = line.includes(':')
         ? line.split(':')[1].trim()
         : `__block_${blockCounter++}`;
+      if (!BLOCK_ID.test(blockId)) {
+        // Keep its blocks in the enclosing one, and its `end` paired.
+        parentStack.push(parentStack[parentStack.length - 1]);
+        addUnknownStatement(line);
+        continue;
+      }
       ensureNode(blockId);
       parentStack.push(blockId);
       continue;
@@ -163,24 +210,18 @@ export function fromMermaidBlock(input: string): MermaidBlockGraph {
       continue;
     }
 
-    // Edge: A --> B, A --- B, A ==> B, A -.-> B, optionally with a pipe label:
-    // A -->|label| B
-    const edgeMatch = line.match(
-      /^(\S+)\s*(<-->|-->|---|==>|-\.->)\s*(?:\|([^|]*)\|\s*)?(\S+)\s*$/,
-    );
-    if (edgeMatch) {
-      const sourceId = edgeMatch[1];
-      const token = edgeMatch[2];
-      const label = edgeMatch[3]?.trim() ?? '';
-      const targetId = edgeMatch[4];
-      ensureNode(sourceId);
-      ensureNode(targetId);
-      const edgeId = generateEdgeId(sourceId, targetId, edgeCounter++);
+    // Edge: A --> B, A --- B, A ==> B, A -.-> B, optionally with a label:
+    // A -->|label| B or A -- "label" --> B
+    const edge = getParsedBlockEdge(line);
+    if (edge) {
+      const { source: from, target: to, token, label } = edge;
+      ensureParsedNode(from);
+      ensureParsedNode(to);
       edges.push({
         type: 'edge',
-        id: edgeId,
-        sourceId,
-        targetId,
+        id: generateEdgeId(from.id, to.id, edges.length),
+        sourceId: from.id,
+        targetId: to.id,
         label: label ? unescapeMermaidLabel(label) : '',
         mode: token === '---' ? 'undirected' : token === '<-->' ? 'bidirectional' : 'directed',
         data: {
@@ -193,39 +234,15 @@ export function fromMermaidBlock(input: string): MermaidBlockGraph {
       continue;
     }
 
-    // Node with span: id["label"]:N
-    const spanMatch = line.match(/^(\S+?)(?:\["([^"]*)"\])?:(\d+)\s*$/);
-    if (spanMatch) {
-      const id = spanMatch[1];
-      const label = spanMatch[2] ?? id;
-      const span = parseInt(spanMatch[3], 10);
-      const node = ensureNode(id, label);
-      if (node.data) node.data.span = span;
-      continue;
-    }
-
     // Space-separated node declarations on one line
     // (block-beta allows `a b c` on one line to declare multiple nodes)
-    const parts = getMermaidTokens(line, ' ', false);
-    let consumed = false;
-    for (const part of parts) {
+    let isComplete = true;
+    for (const part of getMermaidTokens(line, ' ', false)) {
       const parsed = parseBlockNode(part);
-      if (parsed) {
-        ensureNode(parsed.id, parsed.label, parsed.shape);
-        if (parsed.span !== undefined) nodeMap.get(parsed.id)!.data.span = parsed.span;
-        consumed = true;
-      }
+      if (parsed) ensureParsedNode(parsed);
+      else isComplete = false;
     }
-    if (consumed) continue;
-
-    // Single node declaration with shape
-    const nodeDecl = parseBlockNode(line);
-    if (nodeDecl) {
-      ensureNode(nodeDecl.id, nodeDecl.label, nodeDecl.shape);
-      if (nodeDecl.span !== undefined) nodeMap.get(nodeDecl.id)!.data.span = nodeDecl.span;
-    } else {
-      ((source ??= {}).unknownStatements ??= []).push(line);
-    }
+    if (!isComplete) addUnknownStatement(line);
   }
 
   return {

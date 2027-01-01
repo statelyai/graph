@@ -99,6 +99,11 @@ function getParsedERRelationship(symbol: string): {
 
 // --- Parser ---
 
+/** Whether text can name an entity; anything else is a piece of an unfinished statement. */
+function isEntityId(text: string): boolean {
+  return /^(?:"[^"]+"|[^\s[\]{}"|:]+)$/.test(text);
+}
+
 // ER relationship line: ENTITY1 ||--o{ ENTITY2 : "label"
 const ER_LINE_RE =
   /^(\S+)\s+([|}{o1.]{1,2}[-.][-.][|}{o1.]{1,2})\s+(\S+)\s*:\s*"?([^"]*)"?\s*$/;
@@ -115,7 +120,9 @@ const ER_LINE_RE =
  */
 export function fromMermaidER(input: string): MermaidERGraph {
   validateInput(input, 'Mermaid ER');
-  const { lines, source } = prepareLines(input);
+  const prepared = prepareLines(input);
+  const { lines } = prepared;
+  let source = prepared.source;
 
   const header = lines[0]?.trim();
   if (!header || !header.startsWith('erDiagram')) {
@@ -145,14 +152,20 @@ export function fromMermaidER(input: string): MermaidERGraph {
   let inBlock = false;
 
   for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
+    let line = lines[i].trim();
     if (!line) continue;
     const directionMatch = line.match(/^direction\s+(TB|TD|BT|LR|RL)$/);
     if (directionMatch) { direction = MERMAID_TO_DIRECTION[directionMatch[1]]; continue; }
 
+    // `A:::name` styles entity A. The class itself has no place in the graph.
+    if (!inBlock) {
+      line = line.replace(/^([^\s:"[]+(?:\[[^\]]*\])?):::[\w-]+(?=\s|$)/, '$1')
+        .replace(/^(\S+\s+\S+\s+[^\s:"]+):::[\w-]+(?=\s*:)/, '$1');
+    }
+
     // Entity attribute block: ENTITY {
     const blockMatch = line.match(/^(\S+?)(?:\["?([^\]"]*)"?\])?\s*\{\s*$/);
-    if (blockMatch) {
+    if (blockMatch && isEntityId(blockMatch[1])) {
       currentEntity = blockMatch[1];
       ensureNode(currentEntity);
       if (blockMatch[2] !== undefined) nodeMap.get(currentEntity)!.label = unescapeMermaidLabel(blockMatch[2]);
@@ -190,36 +203,34 @@ export function fromMermaidER(input: string): MermaidERGraph {
 
     // Relationship line
     const relMatch = line.match(ER_LINE_RE);
-    if (relMatch) {
+    const rel = relMatch && getParsedERRelationship(relMatch[2]);
+    if (relMatch && rel && isEntityId(relMatch[1]) && isEntityId(relMatch[3])) {
       const leftEntity = relMatch[1];
-      const symbol = relMatch[2];
       const rightEntity = relMatch[3];
       const label = relMatch[4].trim();
 
       ensureNode(leftEntity);
       ensureNode(rightEntity);
 
-      const rel = getParsedERRelationship(symbol);
-      if (rel) {
-        const edgeId = generateEdgeId(leftEntity, rightEntity, edgeCounter++);
-        edges.push({
-          type: 'edge',
-          id: edgeId,
-          sourceId: leftEntity,
-          targetId: rightEntity,
-          label: label ? unescapeMermaidLabel(label) : '',
-          data: rel,
-        });
-      }
+      edges.push({
+        type: 'edge',
+        id: generateEdgeId(leftEntity, rightEntity, edgeCounter++),
+        sourceId: leftEntity,
+        targetId: rightEntity,
+        label: label ? unescapeMermaidLabel(label) : '',
+        data: rel,
+      });
       continue;
     }
 
     // Bare entity declaration
     const aliasMatch = line.match(/^([^\s\[]+)\["?([^\]"]*)"?\]$/);
-    if (aliasMatch) { ensureNode(aliasMatch[1]).label = unescapeMermaidLabel(aliasMatch[2]); continue; }
+    if (aliasMatch && isEntityId(aliasMatch[1])) { ensureNode(aliasMatch[1]).label = unescapeMermaidLabel(aliasMatch[2]); continue; }
     if (/^[A-Z_][\w]*$/i.test(line)) {
       ensureNode(line);
+      continue;
     }
+    ((source ??= {}).unknownStatements ??= []).push(line);
   }
 
   return {

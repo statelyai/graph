@@ -61,7 +61,7 @@ describe('draw.io selected-page XML', () => {
   });
   it('keeps native field edits authoritative over private metadata', () => {
     const source = toDrawio(createGraph({ nodes: [{ id: 'a', label: null }] }));
-    const edited = source.replace('<UserObject stately=', '<UserObject label="" stately=');
+    const edited = source.replace(' label="a"', ' label=""');
     expect(fromDrawio(edited).nodes[0].label).toBe('');
     const doc = drawioDocumentConverter.from(single); doc.source = single.replace('value="OLD"', 'value=""'); doc.graph!.nodes[0].label = 'GRAPH';
     expect(() => drawioDocumentConverter.to(doc)).toThrow(/conflict/);

@@ -284,7 +284,7 @@ describe('Mermaid 13 flowchart additions', () => {
     const source = `flowchart TD\n  A --> seq\n  mermaid seq["Sequence"]{${body}}\n  mermaid bare{\n    pie\n  }`;
     const graph = fromMermaidFlowchart(source);
     expect(graph.nodes.map((node) => [node.id, node.label, node.data.embed])).toEqual([
-      ['A', '', undefined], ['seq', 'Sequence', body], ['bare', '', '\n    pie\n  '],
+      ['A', null, undefined], ['seq', 'Sequence', body], ['bare', null, '\n    pie\n  '],
     ]);
     expect(graph.data.source).toBeUndefined();
     const text = toMermaidFlowchart(graph);
@@ -296,7 +296,7 @@ describe('Mermaid 13 flowchart additions', () => {
     const body = '\n    flowchart LR\n      %% a } in a comment\n      x["a}b"] --> y{dec}\n      mermaid inner{\n        pie\n      }\n  ';
     const graph = fromMermaidFlowchart(`flowchart TD\n  A; mermaid build-step["Build"]{${body}}\n  A --> build-step`);
     expect(graph.nodes.map((node) => [node.id, node.label, node.data.embed])).toEqual([
-      ['A', '', undefined], ['build-step', 'Build', body],
+      ['A', null, undefined], ['build-step', 'Build', body],
     ]);
     expect(graph.edges.map((edge) => [edge.sourceId, edge.targetId])).toEqual([['A', 'build-step']]);
     expect(fromMermaidFlowchart(toMermaidFlowchart(graph))).toEqual(graph);
