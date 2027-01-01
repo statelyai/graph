@@ -71,6 +71,7 @@ function parseBlockNode(text: string): { id: string; label?: string; shape?: str
     if (!BLOCK_ID.test(id)) continue;
     if (!text.endsWith(closer) || text.length < idx + opener.length + closer.length) continue;
     const label = text.slice(idx + opener.length, text.length - closer.length).trim();
+    if (isClosedEarly(label, opener.at(-1)!, closer[0])) return null;
     return { id, label: unescapeMermaidLabel(label.replace(/^"([\s\S]*)"$/, '$1')), shape: shapeName, ...(span !== undefined && { span }) };
   }
   const id = text.trim();
@@ -78,6 +79,16 @@ function parseBlockNode(text: string): { id: string; label?: string; shape?: str
     return { id, ...(span !== undefined && { span }) };
   }
   return null;
+}
+
+/** Whether the shape ends before the last closer, as in `a[A] b[B]`. */
+function isClosedEarly(label: string, opener: string, closer: string): boolean {
+  let depth = 0;
+  for (const char of label.replace(/"[^"]*"/g, '')) {
+    if (char === opener) depth++;
+    else if (char === closer && --depth < 0) return true;
+  }
+  return false;
 }
 
 const BLOCK_ARROW = /<-->|-->|---|==>|-\.->/g;

@@ -10,7 +10,7 @@ import {
   getMermaidStyle,
   isMermaidEscaped,
   toMermaidProperties,
-  escapeMermaidLabel,
+  escapeMermaidLabel, getMermaidShapeLabel,
   getMermaidIdDisplay,
   unescapeMermaidLabel,
   escapeMermaidId,
@@ -294,7 +294,7 @@ function getParsedChain(line: string): FlowchartChain | undefined {
     if ('[({'.includes(char)) { depth++; continue; }
     if ('])}'.includes(char)) { depth = Math.max(0, depth - 1); continue; }
     if (depth > 0 || !'<ox-=.~'.includes(char)) continue;
-    if ((char === 'o' || char === 'x') && !(i > start && /[\s\])}]/.test(line[i - 1]) && line.slice(start, i).trim())) continue;
+    if ((char === 'o' || char === 'x') && !(i > start && /[\s\])}@]/.test(line[i - 1]) && line.slice(start, i).trim())) continue;
 
     const link = getParsedLink(line, i);
     if (link === null) continue;
@@ -519,7 +519,7 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
         addUnknownStatement(line);
         continue;
       }
-      ensureNode(subId, subgraphMatch![2]?.trim() ?? unescapeMermaidId(subId));
+      ensureNode(subId, subgraphMatch![2] === undefined ? unescapeMermaidId(subId) : getDecodedNodeLabel(subgraphMatch![2]));
       parentStack.push(subId);
       continue;
     }
@@ -843,7 +843,7 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
     const mermaidId = getFlowchartId(node.id);
     const displayLabel = node.label || (mermaidId === node.id ? '' : getMermaidIdDisplay(node.id));
     if (isParent.has(node.id)) {
-      const label = displayLabel ? `[${escapeMermaidLabel(displayLabel)}]` : '';
+      const label = displayLabel ? `[${getMermaidShapeLabel(displayLabel)}]` : '';
       lines.push(`${indent}subgraph ${mermaidId}${label}`);
       if (node.data?.direction) lines.push(`${indent}    direction ${DIRECTION_TO_MERMAID[node.data.direction] ?? 'TD'}`);
       stack.push({ indent });
@@ -855,13 +855,14 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
       lines.push(`${indent}mermaid ${mermaidId}${node.label ? `["${escapeMermaidLabel(node.label)}"]` : ''}{${node.data.embed}}`);
     } else {
       const shape = node.shape ?? 'rectangle';
-      if (node.data?.properties || !SHAPE_TO_BRACKETS[shape]) {
+      // Mermaid refuses `a[""]`, and a bare `a` has no label instead of an empty one.
+      if (node.data?.properties || !SHAPE_TO_BRACKETS[shape] || node.label === '') {
         const properties = { ...(node.data?.properties ?? {}),
           ...((node.shape || node.data?.properties?.shape !== undefined) && { shape }), label: node.label ?? getMermaidIdDisplay(node.id) };
         lines.push(`${indent}${mermaidId}@{ ${toMermaidProperties(properties)} }`);
       } else {
         const brackets = SHAPE_TO_BRACKETS[shape] ?? ['[', ']'];
-        const label = displayLabel ? `${brackets[0]}${escapeMermaidLabel(displayLabel)}${brackets[1]}` : '';
+        const label = displayLabel ? `${brackets[0]}${getMermaidShapeLabel(displayLabel)}${brackets[1]}` : '';
         lines.push(`${indent}${mermaidId}${label}`);
       }
     }

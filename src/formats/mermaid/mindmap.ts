@@ -5,7 +5,7 @@ import {
   prepareLines,
   getMermaidPreamble,
   type MermaidSourceData,
-  escapeMermaidLabel,
+  escapeMermaidLabel, getMermaidShapeLabel,
   unescapeMermaidLabel,
   escapeMermaidId,
   unescapeMermaidId,
@@ -199,6 +199,11 @@ export function fromMermaidMindmap(input: string): MermaidMindmapGraph {
 
 // --- Serializer ---
 
+/** Text without a shape; brackets in it would start one. */
+function getBareText(label: string): string {
+  return escapeMermaidLabel(label).replace(/[[\](){}]/g, (char) => `#${char.charCodeAt(0)};`);
+}
+
 /**
  * Converts a mindmap Graph to a Mermaid mindmap string.
  *
@@ -222,11 +227,11 @@ export function toMermaidMindmap(graph: MermaidMindmapGraph): string {
     const { node: child, depth } = stack.pop()!;
     const nodeIndent = '  '.repeat(depth + 1);
     const brackets = child.shape ? SHAPE_TO_BRACKETS[child.shape] : undefined;
-    const label = escapeMermaidLabel(child.label ?? child.id);
+    const label = getMermaidShapeLabel(child.label ?? child.id);
     const named = child.data?.authoredId || !/^mm_\d+$/.test(child.id);
     const text = brackets
       ? `${named ? escapeMermaidId(child.id) : ''}${brackets[0]}${label}${brackets[1]}`
-      : named ? `${escapeMermaidId(child.id)}[${label}]` : label;
+      : named ? `${escapeMermaidId(child.id)}[${label}]` : getBareText(child.label ?? child.id);
     lines.push(`${nodeIndent}${text}`);
     if (child.data?.icon) lines.push(`${'  '.repeat(depth + 2)}::icon(${child.data.icon})`);
     if (child.data?.classes?.length) lines.push(`${'  '.repeat(depth + 2)}:::${child.data.classes.join(' ')}`);

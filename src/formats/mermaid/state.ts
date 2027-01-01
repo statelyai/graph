@@ -158,6 +158,7 @@ export function fromMermaidState(input: string): MermaidStateGraph {
     }
   }
 
+  const lastNoteEnd = lines.findLastIndex((line) => /^\s*end\s+note$/i.test(line));
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
@@ -342,8 +343,7 @@ export function fromMermaidState(input: string): MermaidStateGraph {
       /^note\s+(left|right)\s+of\s+([^\s:]+)\s*(?::\s*(.*))?$/i,
     );
     // Without text or an `end note`, the rest of the diagram is not its text.
-    const isNote = noteMatch?.[3]?.trim()
-      || lines.slice(i + 1).some((noteLine) => /^\s*end\s+note$/i.test(noteLine));
+    const isNote = noteMatch?.[3]?.trim() || i < lastNoteEnd;
     if (noteMatch && isNote) {
       const position = noteMatch[1].toLowerCase() as 'left' | 'right';
       const stateId = noteMatch[2];

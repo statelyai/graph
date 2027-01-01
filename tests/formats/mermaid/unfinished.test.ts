@@ -18,7 +18,7 @@ import { fromXYFlow, toXYFlow } from '../../../src/formats/xyflow';
 import {
   fromMermaidBlock, fromMermaidClass, fromMermaidER, fromMermaidFlowchart, fromMermaidMindmap,
   fromMermaidRequirement, fromMermaidSequence, fromMermaidState,
-  toMermaidBlock, toMermaidFlowchart, toMermaidState,
+  toMermaidBlock, toMermaidFlowchart, toMermaidMindmap, toMermaidState,
 } from '../../../src/formats/mermaid';
 
 const ids = (graph: Graph) => graph.nodes.map((node) => node.id);
@@ -173,4 +173,53 @@ describe('nodes written without a label', () => {
     expect(fromXYFlow(toXYFlow(graph)).nodes[0].label).toBeNull();
     expect(fromDrawio(toDrawio(graph)).nodes[0].label).toBeNull();
   });
+});
+
+describe('labels and links that are written out read back the same', () => {
+  it.each([
+    'a["Phase (draft"]', 'a["Phase (draft"] --> b["x] y"]', 'a{{"x )y{"}}', 'subgraph g["p (q"]\n b\n end', 'a@{ label: "" }',
+    'A --> B id@x--x C', 'A --> B id@o--o C', 'A id@--o C',
+  ])('flowchart %j', async (line) => {
+    const graph = fromMermaidFlowchart(`flowchart TD\n ${line}`);
+    expect(unknown(graph)).toBeUndefined();
+    const output = toMermaidFlowchart(graph);
+    await mermaid.parse(output);
+    const reread = fromMermaidFlowchart(output);
+    expect(reread.nodes).toEqual(graph.nodes);
+    expect(reread.edges.map((edge) => [edge.id, edge.data])).toEqual(graph.edges.map((edge) => [edge.id, edge.data]));
+  });
+
+  it('keeps an empty label apart from no label', async () => {
+    const graph = fromMermaidFlowchart('flowchart TD\n a[""] --> b');
+    expect(graph.nodes.map((node) => node.label)).toEqual(['', null]);
+    const output = toMermaidFlowchart(graph);
+    await mermaid.parse(output);
+    expect(fromMermaidFlowchart(output).nodes.map((node) => node.label)).toEqual(['', null]);
+  });
+
+  it('reads subgraph titles without their quotes', () => {
+    expect(fromMermaidFlowchart('flowchart TD\n subgraph g["One"]\n b\n end').nodes[0].label).toBe('One');
+  });
+
+  it.each(['Notes #40;optional', 'b["Notes (optional"]', '#93; x'])('mindmap %j', async (line) => {
+    const graph = fromMermaidMindmap(`mindmap\n root\n  ${line}`);
+    expect(ids(graph)).toHaveLength(2);
+    const output = toMermaidMindmap(graph);
+    await mermaid.parse(output);
+    expect(fromMermaidMindmap(output).nodes).toEqual(graph.nodes);
+  });
+});
+
+it('does not join neighboring blocks into one end of a link', () => {
+  const graph = fromMermaidBlock('block-beta\n a[A] b[B] --> c[C]');
+  expect(graph.nodes.map((node) => [node.id, node.label])).toEqual([['a', 'A'], ['b', 'B'], ['c', 'C']]);
+  expect(graph.edges).toEqual([]);
+  expect(unknown(graph)).toEqual(['a[A] b[B] --> c[C]']);
+});
+
+it('reads a large state diagram without notes in linear time', () => {
+  const transitions = Array.from({ length: 20_000 }, (_, i) => `s${i} --> s${i + 1}`);
+  const start = performance.now();
+  expect(fromMermaidState(`stateDiagram-v2\n${transitions.join('\n')}`).edges).toHaveLength(20_000);
+  expect(performance.now() - start).toBeLessThan(2_000);
 });

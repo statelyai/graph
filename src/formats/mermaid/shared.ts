@@ -50,6 +50,12 @@ export function escapeMermaidLabel(s: string): string {
   return s.replace(/[\\#";|\t\n\r<>]/g, (char) => entities[char]!);
 }
 
+/** A label for use inside a shape: quoted when it has brackets, which Mermaid reads as shapes. */
+export function getMermaidShapeLabel(label: string): string {
+  const escaped = escapeMermaidLabel(label);
+  return /[[\](){}]/.test(label) ? `"${escaped}"` : escaped;
+}
+
 /** Unescape a Mermaid label back to plain text. */
 export function unescapeMermaidLabel(s: string): string {
   return getMermaidDisplayText(s
