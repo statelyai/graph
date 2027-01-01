@@ -36,7 +36,7 @@ export function fromMermaidRequirement(input: string): MermaidRequirementGraph {
     const declaration = line.match(new RegExp(`^(${KINDS.join('|')})\\s+(${NAME})(?::::([A-Za-z0-9_,]+))?\\s*\\{\\s*$`));
     if (declaration) {
       const id = getMermaidProfileText(declaration[2]);
-      current = { type: 'node', id, parentId: null, initialNodeId: null, label: declaration[1] === 'element' ? id : '', data: { kind: declaration[1] as RequirementKind, ...(declaration[3] && { classes: declaration[3].split(',') }) } };
+      current = { type: 'node', id, parentId: null, initialNodeId: null, label: declaration[1] === 'element' ? id : null, data: { kind: declaration[1] as RequirementKind, ...(declaration[3] && { classes: declaration[3].split(',') }) } };
       nodes.push(current); continue;
     }
     const relationship = line.match(new RegExp(`^(${NAME})\\s+(-\\s*(${RELATIONS.join('|')})\\s*->|<-\\s*(${RELATIONS.join('|')})\\s*-)\\s+(${NAME})$`));

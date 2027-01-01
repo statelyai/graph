@@ -163,6 +163,11 @@ const MESSAGE_RE = new RegExp(
 
 // --- Parser ---
 
+/** Whether text can name a participant; anything else is a piece of an unfinished statement. */
+function isParticipantId(text: string): boolean {
+  return /^[^<>,;]+$/.test(text);
+}
+
 /**
  * Parses a Mermaid sequence diagram string into a Graph.
  *
@@ -228,6 +233,10 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
     }
   }
 
+  function addUnknownStatement(line: string): void {
+    ((source ??= {}).unknownStatements ??= []).push(line);
+  }
+
   function addEdge(edge: SequenceEdge): void {
     const scope = getSequenceScope();
     edgeScopes.set(edge.id, scope);
@@ -281,7 +290,7 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
     const participantMatch = line.match(
       /^(participant|actor|boundary|control|entity|database|collections|queue)\s+([^\s@]+)(?:@\{([\s\S]+)\})?(?:\s+as\s+(.+))?$/,
     );
-    if (participantMatch) {
+    if (participantMatch && isParticipantId(participantMatch[2])) {
       const configuration = participantMatch[3] ? getMermaidProperties(participantMatch[3]) : undefined;
       const configuredType = configuration?.type;
       const actorType = (typeof configuredType === 'string' && ['participant', 'actor', 'boundary', 'control', 'entity', 'database', 'collections', 'queue'].includes(configuredType) ? configuredType : participantMatch[1]) as SequenceNodeData['actorType'];
@@ -303,7 +312,7 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
     }
 
     const createMatch = line.match(/^create\s+(participant|actor|boundary|control|entity|database|collections|queue)\s+(\S+?)(?:\s+as\s+(.+))?$/);
-    if (createMatch) {
+    if (createMatch && isParticipantId(createMatch[2])) {
       const actorType = createMatch[1] as SequenceNodeData['actorType'];
       const id = createMatch[2];
       const alias = createMatch[3]?.trim();
@@ -319,7 +328,7 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
     }
 
     const destroyMatch = line.match(/^destroy\s+(\S+)$/);
-    if (destroyMatch) {
+    if (destroyMatch && isParticipantId(destroyMatch[1])) {
       const id = destroyMatch[1];
       ensureNode(id);
       nodeMap.get(id)!.data.destroyed = true;
@@ -329,7 +338,7 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
 
     // activate / deactivate → self-edge
     const activateMatch = line.match(/^(activate|deactivate)\s+(\S+)$/);
-    if (activateMatch) {
+    if (activateMatch && isParticipantId(activateMatch[2])) {
       const kind = activateMatch[1] === 'activate' ? 'activation' : 'deactivation';
       const actorId = activateMatch[2];
       ensureNode(actorId);
@@ -450,12 +459,11 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
 
     // Note → store on actor node data
     const noteMatch = line.match(/^Note\s+(left of|right of|over)\s+([^:]+):\s*(.*)$/i);
-    if (noteMatch) {
+    const actorIds = noteMatch?.[2].split(',').map((s) => s.trim());
+    if (noteMatch && actorIds?.every(isParticipantId)) {
       const posRaw = noteMatch[1].toLowerCase();
       const position: 'left' | 'right' | 'over' = posRaw === 'left of' ? 'left' : posRaw === 'right of' ? 'right' : 'over';
-      const actorsPart = noteMatch[2].trim();
       const text = unescapeMermaidLabel(noteMatch[3].trim());
-      const actorIds = actorsPart.split(',').map((s) => s.trim());
       const noteId = `note_${noteCounter++}`;
 
       // Store note on each referenced actor
@@ -471,10 +479,6 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
         });
       }
       addEvent({ kind: 'note', nodeId: actorIds[0], noteId });
-      continue;
-    }
-    // Also handle Note without colon (skip, no inline text)
-    if (/^Note\s+(left|right|over)\s+/i.test(line)) {
       continue;
     }
 
@@ -512,11 +516,13 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
         sourceId = sourceId.slice(0, -1);
       }
 
+      const arrowInfo = getParsedArrow(arrowStr);
+      if (!arrowInfo || !isParticipantId(sourceId) || !isParticipantId(targetId)) {
+        addUnknownStatement(line);
+        continue;
+      }
       ensureNode(sourceId);
       ensureNode(targetId);
-
-      const arrowInfo = getParsedArrow(arrowStr);
-      if (!arrowInfo) continue; // skip unparseable arrows
 
       const edgeId = generateEdgeId(sourceId, targetId, edgeCounter++);
       const data: SequenceEdgeData = {
@@ -565,7 +571,7 @@ export function fromMermaidSequence(input: string): MermaidSequenceGraph {
       continue;
     }
 
-    ((source ??= {}).unknownStatements ??= []).push(line);
+    addUnknownStatement(line);
   }
 
   return {

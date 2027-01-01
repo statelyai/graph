@@ -184,7 +184,7 @@ it('Sankey native names trim quoted outer whitespace and reject Unicode/unsafe o
 });
 it('Requirement empty text omits the invalid empty string token while document comments survive', () => {
  const graph = fromMermaidRequirement('requirementDiagram\nrequirement a {\n}\n');
- expect(graph.nodes[0].label).toBe(''); expect(toMermaidRequirement(graph)).not.toContain('text:');
+ expect(graph.nodes[0].label).toBeNull(); expect(toMermaidRequirement(graph)).not.toContain('text:');
  const document = mermaidRequirementDocumentConverter.from('requirementDiagram\nrequirement a {\n  text: "Before" %% keep\n}\n');
  document.graph!.nodes[0].label = '';
  const source = mermaidRequirementDocumentConverter.to(document);

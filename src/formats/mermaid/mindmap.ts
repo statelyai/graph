@@ -49,7 +49,7 @@ for (const [opener, closer, name] of SHAPE_PATTERNS) {
   SHAPE_TO_BRACKETS[name] = [opener, closer];
 }
 
-function parseNodeText(text: string): { id?: string; label: string; shape?: string } {
+function parseNodeText(text: string): { id?: string; label: string; shape?: string } | undefined {
   for (const [opener, closer, shapeName] of SHAPE_PATTERNS) {
     const index = text.indexOf(opener);
     if (index >= 0 && text.endsWith(closer)) {
@@ -60,8 +60,20 @@ function parseNodeText(text: string): { id?: string; label: string; shape?: stri
       };
     }
   }
+  // Mermaid reads `[`, `(` and `{` in bare text as the start of a shape, so one
+  // without its end is an unfinished node (`))bang((` and `)cloud(` are whole).
+  if (getUnclosedBrackets(text) > 0 && !/\)[^()]*\(+$/.test(text)) return undefined;
   // Bare text — default shape
   return { label: unescapeMermaidLabel(text.trim()) };
+}
+
+function getUnclosedBrackets(text: string): number {
+  let depth = 0;
+  for (const char of text) {
+    if ('[({'.includes(char)) depth++;
+    else if ('])}'.includes(char)) depth = Math.max(0, depth - 1);
+  }
+  return depth;
 }
 
 // --- Parser ---
@@ -80,7 +92,9 @@ function parseNodeText(text: string): { id?: string; label: string; shape?: stri
  */
 export function fromMermaidMindmap(input: string): MermaidMindmapGraph {
   validateInput(input, 'Mermaid mindmap');
-  const { lines, source } = prepareLines(input);
+  const prepared = prepareLines(input);
+  const { lines } = prepared;
+  let source = prepared.source;
 
   const header = lines[0]?.trim();
   if (!header || !header.startsWith('mindmap')) {
@@ -127,6 +141,10 @@ export function fromMermaidMindmap(input: string): MermaidMindmapGraph {
     }
 
     const parsed = parseNodeText(cleanContent);
+    if (!parsed) {
+      ((source ??= {}).unknownStatements ??= []).push(content);
+      continue;
+    }
     const { label, shape } = parsed;
     let id = parsed.id ?? `mm_${nodeCounter++}`;
     while (nodeMap.has(id) && !parsed.id) id = `mm_${nodeCounter++}`;

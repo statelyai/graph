@@ -61,6 +61,11 @@ function isParallelRegionNode(
 
 // --- Parser ---
 
+/** Whether text can name a state; anything else is a piece of an unfinished statement. */
+function isStateId(text: string): boolean {
+  return text === '[*]' || (text !== '[*' && /^[^\s:{}]+$/.test(text) && !text.includes('-->'));
+}
+
 /**
  * Parses a Mermaid state diagram string into a Graph.
  *
@@ -74,7 +79,9 @@ function isParallelRegionNode(
  */
 export function fromMermaidState(input: string): MermaidStateGraph {
   validateInput(input, 'Mermaid state');
-  const { lines, source } = prepareLines(input);
+  const prepared = prepareLines(input);
+  const { lines } = prepared;
+  let source = prepared.source;
 
   const header = lines[0]?.trim();
   if (
@@ -99,6 +106,14 @@ export function fromMermaidState(input: string): MermaidStateGraph {
 
   // Parent stack for composite states
   const parentStack: (string | null)[] = [null];
+  // Depths at which a block opened whose first line could not be read. Its
+  // states stay in the enclosing block, and its `}` closes nothing else.
+  const unreadBlocks: number[] = [];
+
+  function addUnknownStatement(line: string): void {
+    if (line.endsWith('{')) unreadBlocks.push(parentStack.length);
+    ((source ??= {}).unknownStatements ??= []).push(line);
+  }
 
   // Track parallel region counters per composite parent
   const regionCounters = new Map<string, number>();
@@ -164,8 +179,8 @@ export function fromMermaidState(input: string): MermaidStateGraph {
     }
 
     // Composite state: state stateId {
-    const compositeMatch = line.match(/^state\s+(\S+)\s*\{?\s*$/);
-    if (compositeMatch && line.includes('{')) {
+    const compositeMatch = line.match(/^state\s+([^\s{}":]+)\s*\{$/);
+    if (compositeMatch) {
       const stateId = compositeMatch[1];
       ensureNode(stateId);
       parentStack.push(stateId);
@@ -226,6 +241,10 @@ export function fromMermaidState(input: string): MermaidStateGraph {
 
     // End of composite state
     if (line === '}' || line === 'end') {
+      if (unreadBlocks.at(-1) === parentStack.length) {
+        unreadBlocks.pop();
+        continue;
+      }
       if (parentStack.length > 1) {
         // If we're inside a region, pop the region first
         const top = parentStack[parentStack.length - 1];
@@ -320,9 +339,12 @@ export function fromMermaidState(input: string): MermaidStateGraph {
 
     // Note — position + text + format all preserved for round-trip.
     const noteMatch = line.match(
-      /^note\s+(left|right)\s+of\s+(\S+)\s*(?::\s*(.*))?$/i,
+      /^note\s+(left|right)\s+of\s+([^\s:]+)\s*(?::\s*(.*))?$/i,
     );
-    if (noteMatch) {
+    // Without text or an `end note`, the rest of the diagram is not its text.
+    const isNote = noteMatch?.[3]?.trim()
+      || lines.slice(i + 1).some((noteLine) => /^\s*end\s+note$/i.test(noteLine));
+    if (noteMatch && isNote) {
       const position = noteMatch[1].toLowerCase() as 'left' | 'right';
       const stateId = noteMatch[2];
       const inlineText = noteMatch[3]?.trim();
@@ -353,9 +375,9 @@ export function fromMermaidState(input: string): MermaidStateGraph {
 
     // Transition: A --> B or A --> B : label or [*] --> A or A:::cls --> B
     const transMatch = line.match(
-      /^(\S+?)(?::::([\w]+))?\s*-->\s*(\S+?)(?::::([\w]+))?\s*(?::\s*(.+))?$/,
+      /^(\S+?)(?::::([\w]+))?\s*-->\s*(\S+?)(?::::([\w]+))?\s*(?::(?!:)\s*(.*))?$/,
     );
-    if (transMatch) {
+    if (transMatch && isStateId(transMatch[1]) && isStateId(transMatch[3])) {
       let sourceId = transMatch[1];
       const sourceClass = transMatch[2];
       let targetId = transMatch[3];
@@ -439,7 +461,7 @@ export function fromMermaidState(input: string): MermaidStateGraph {
 
     // Bare state name (with optional :::className)
     const bareMatch = line.match(/^([\p{L}\p{M}\p{N}_][\p{L}\p{M}\p{N}_.-]*)(?::::([\w]+))?$/u);
-    if (bareMatch) {
+    if (bareMatch && line !== 'state') {
       const node = ensureNode(bareMatch[1]);
       if (bareMatch[2]) {
         if (!classAssignments[node.id]) classAssignments[node.id] = [];
@@ -447,6 +469,7 @@ export function fromMermaidState(input: string): MermaidStateGraph {
       }
       continue;
     }
+    addUnknownStatement(line);
   }
 
   // Apply class assignments to node data
@@ -673,9 +696,9 @@ export function toMermaidState(graph: MermaidStateGraph): string {
         }
         lines.push(`${indent}}`);
         declared = true;
-      } else if (description) {
+      } else if (description || node.id === 'state') {
         lines.push(
-          `${indent}state "${escapeMermaidLabel(description)}" as ${node.id}`,
+          `${indent}state "${escapeMermaidLabel(description ?? node.id)}" as ${node.id}`,
         );
         declared = true;
       }

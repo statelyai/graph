@@ -123,6 +123,8 @@ function toRawXYFlow(graph: VisualGraph): XYFlow {
         ...(Object.hasOwn(node, 'shape') && { type: node.shape }),
         ...(node.parentId != null && { parentId: node.parentId }) };
       if (node.label) native.data.label = node.label;
+      // React Flow draws only `data.label`; without one the node is a blank box.
+      else if (node.label == null) native.data.label ??= node.id;
       const mapped = { ...getXYNode(native), data: node.data, ...getFields(node, ['color', 'style', 'ports']), __visibleData: getClonedJSON(native.data) };
       native.data.__statelyai = createMetadata('xyflow.node', node, mapped);
       return native;

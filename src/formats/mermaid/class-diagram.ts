@@ -85,6 +85,15 @@ const RELATIONSHIP_ARROWS: [string, ClassEdgeData['relationType'], boolean][] = 
   ['..', 'dashed', false],
 ];
 
+/** Whether text can name a class; anything else is a piece of an unfinished statement. */
+function isClassId(text: string): boolean {
+  return /^`[^`]+`(?:~.+~)?$/.test(text)
+    || (/^[^[\](){}<>|"`]+$/.test(text) && !/--|\.\.|:::|:$|\*/.test(text) && (text.split('~').length - 1) % 2 === 0);
+}
+
+// `class A~T~["Label"]:::name {`, each part after the id optional.
+const CLASS_DECLARATION = /^class\s+(`[^`]+`|[^\s[\]{}~:"`]+)(?:~(.+?)~)?(?:\[(?:"([^"]*)"|([^\]"]*))\])?(?:\s*:::\s*([\w-]+))?\s*(\{)?$/;
+
 function parseRelationship(line: string): {
   leftClass: string;
   rightClass: string;
@@ -120,31 +129,31 @@ function parseRelationship(line: string): {
     let leftCard: string | undefined;
     let rightCard: string | undefined;
 
-    const leftCardMatch = left.match(/^"([^"]+)"\s+(.+)$/);
+    const leftCardMatch = left.match(/^"([^"]*)"\s+(.+)$/);
     if (leftCardMatch) {
       leftCard = unescapeMermaidLabel(leftCardMatch[1]);
       left = leftCardMatch[2].trim();
     } else {
-      const leftCardTrail = left.match(/^(.+?)\s+"([^"]+)"$/);
+      const leftCardTrail = left.match(/^(.+?)\s+"([^"]*)"$/);
       if (leftCardTrail) {
         leftCard = unescapeMermaidLabel(leftCardTrail[2]);
         left = leftCardTrail[1].trim();
       }
     }
 
-    const rightCardMatch = right.match(/^"([^"]+)"\s+(.+)$/);
+    const rightCardMatch = right.match(/^"([^"]*)"\s+(.+)$/);
     if (rightCardMatch) {
       rightCard = unescapeMermaidLabel(rightCardMatch[1]);
       right = rightCardMatch[2].trim();
     } else {
-      const rightCardTrail = right.match(/^(.+?)\s+"([^"]+)"$/);
+      const rightCardTrail = right.match(/^(.+?)\s+"([^"]*)"$/);
       if (rightCardTrail) {
         rightCard = unescapeMermaidLabel(rightCardTrail[2]);
         right = rightCardTrail[1].trim();
       }
     }
 
-    if (!left || !right) continue;
+    if (!isClassId(left) || !isClassId(right)) continue;
 
     if (reversed) {
       return {
@@ -259,9 +268,12 @@ export function fromMermaidClass(input: string): MermaidClassGraph {
     return nodeMap.get(id)!;
   }
 
+  function addUnknownStatement(line: string): void {
+    ((source ??= {}).unknownStatements ??= []).push(line);
+  }
+
   let currentClass: string | null = null;
   let inClassBlock = false;
-  let braceDepth = 0;
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
@@ -288,14 +300,14 @@ export function fromMermaidClass(input: string): MermaidClassGraph {
       const directionMatch = line.match(/^direction\s+(TB|TD|BT|LR|RL)$/);
       if (directionMatch) { direction = MERMAID_TO_DIRECTION[directionMatch[1]]; continue; }
       const noteMatch = line.match(/^note(?:\s+for\s+(\S+))?\s+"([\s\S]*)"$/);
-      if (noteMatch) {
+      if (noteMatch && (!noteMatch[1] || isClassId(noteMatch[1]))) {
         const text = unescapeMermaidLabel(noteMatch[2]);
         if (noteMatch[1]) (ensureNode(noteMatch[1]).data.notes ??= []).push(text);
         else notes.push(text);
         continue;
       }
       const styleMatch = line.match(/^(style|classDef)\s+(\S+)\s+(.+)$/);
-      if (styleMatch) {
+      if (styleMatch && (styleMatch[1] === 'classDef' || isClassId(styleMatch[2]))) {
         const properties: Record<string, string> = Object.create(null);
         for (const entry of styleMatch[3].split(',')) {
           const separator = entry.indexOf(':');
@@ -310,35 +322,33 @@ export function fromMermaidClass(input: string): MermaidClassGraph {
         for (const id of cssMatch[1].split(',')) (ensureNode(id.trim()).data.classes ??= []).push(cssMatch[2]);
         continue;
       }
-      const aliasMatch = line.match(/^class\s+([^\s\[]+)\["?([\s\S]*?)"?\]$/);
-      if (aliasMatch) {
-        ensureNode(aliasMatch[1]).label = unescapeMermaidLabel(aliasMatch[2]);
+      const declaration = line.match(CLASS_DECLARATION);
+      if (declaration) {
+        const [, id, genericType, quotedLabel, bareLabel, className, block] = declaration;
+        const node = ensureNode(id);
+        const label = quotedLabel ?? bareLabel;
+        if (label !== undefined) node.label = unescapeMermaidLabel(label);
+        if (genericType) node.data.genericType = genericType;
+        if (className) (node.data.classes ??= []).push(className);
+        if (block) {
+          currentClass = id;
+          inClassBlock = true;
+        }
         continue;
       }
-    }
-
-    // Class block: class ClassName {
-    const classBlockMatch = line.match(/^class\s+(\S+?)(?:~(.+?)~)?\s*\{\s*$/);
-    if (classBlockMatch) {
-      currentClass = classBlockMatch[1];
-      const node = ensureNode(currentClass);
-      if (classBlockMatch[2]) {
-        node.data ??= {};
-        node.data.genericType = classBlockMatch[2];
+      if (line.startsWith('class ') && line.endsWith('{')) {
+        // The members of a class that cannot be read belong to no other class.
+        do addUnknownStatement(lines[i].trim());
+        while (lines[i].trim() !== '}' && ++i < lines.length);
+        continue;
       }
-      inClassBlock = true;
-      braceDepth = 1;
-      continue;
     }
 
     // Inside class block
     if (inClassBlock && currentClass) {
       if (line === '}') {
-        braceDepth--;
-        if (braceDepth <= 0) {
-          inClassBlock = false;
-          currentClass = null;
-        }
+        inClassBlock = false;
+        currentClass = null;
         continue;
       }
 
@@ -359,20 +369,9 @@ export function fromMermaidClass(input: string): MermaidClassGraph {
       continue;
     }
 
-    // Inline class declaration: class ClassName
-    const classInlineMatch = line.match(/^class\s+(\S+?)(?:~(.+?)~)?\s*$/);
-    if (classInlineMatch) {
-      const node = ensureNode(classInlineMatch[1]);
-      if (classInlineMatch[2]) {
-        node.data ??= {};
-        node.data.genericType = classInlineMatch[2];
-      }
-      continue;
-    }
-
     // Annotation on existing class: <<interface>> ClassName
     const annotLineMatch = line.match(/^<<(.+)>>\s+(\S+)\s*$/);
-    if (annotLineMatch) {
+    if (annotLineMatch && isClassId(annotLineMatch[2])) {
       const node = ensureNode(annotLineMatch[2]);
       node.data ??= {};
       node.data.annotation = annotLineMatch[1];
@@ -381,7 +380,7 @@ export function fromMermaidClass(input: string): MermaidClassGraph {
 
     // Inline member: ClassName : +method() or ClassName : -field
     const inlineMemberMatch = line.match(/^(\S+)\s*:\s*(.+)$/);
-    if (inlineMemberMatch) {
+    if (inlineMemberMatch && isClassId(inlineMemberMatch[1])) {
       // Check it's not a relationship label
       const possibleRel = parseRelationship(line);
       if (!possibleRel) {
@@ -415,7 +414,7 @@ export function fromMermaidClass(input: string): MermaidClassGraph {
       });
       continue;
     }
-    ((source ??= {}).unknownStatements ??= []).push(line);
+    addUnknownStatement(line);
   }
 
   return {

@@ -160,7 +160,11 @@ const SAFE_MERMAID_ID = /^[A-Za-z0-9_]+$/;
  */
 export function escapeMermaidId(s: string): string {
   if (SAFE_MERMAID_ID.test(s) && !s.startsWith(ENCODED_ID_PREFIX)) return s;
+  return getEncodedMermaidId(s);
+}
 
+/** The bare identifier that stands for any id; see {@link escapeMermaidId}. */
+export function getEncodedMermaidId(s: string): string {
   let encoded = '';
   for (let index = 0; index < s.length; index++) {
     encoded += s.charCodeAt(index).toString(16).padStart(4, '0');

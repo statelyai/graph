@@ -92,7 +92,7 @@ function toRawCytoscapeJSON(graph: Graph): CytoscapeJSON {
     elements: {
       nodes: nodes.map((node) => {
         const native: CytoscapeNode = { data: { id: node.id,
-          ...getFields(node, NODE_FIELDS), nodeData: node.data,
+          ...getFields(node, NODE_FIELDS), label: node.label ?? node.id, nodeData: node.data,
           ...(node.parentId != null && { parent: node.parentId }),
           ...(node.x !== undefined && node.y !== undefined ? {} : getFields(node, ['x', 'y'])),
         }, ...(node.x !== undefined && node.y !== undefined && { position: { x: node.x, y: node.y } }) };

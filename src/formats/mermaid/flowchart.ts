@@ -14,6 +14,7 @@ import {
   getMermaidIdDisplay,
   unescapeMermaidLabel,
   escapeMermaidId,
+  getEncodedMermaidId,
   unescapeMermaidId,
   generateEdgeId,
   MERMAID_TO_DIRECTION,
@@ -123,28 +124,39 @@ for (const [opener, closer, name] of SHAPE_OPENERS) {
   SHAPE_TO_BRACKETS[name] = [opener, closer];
 }
 
-function parseNodeDecl(text: string): {
+// Characters Mermaid's grammar keeps for shapes, links and labels. An id that
+// contains one is a fragment of an unfinished statement, not a node.
+const FLOWCHART_ID = /^(?!.*:::)[^\s[\](){}<>|@"~^=]+$/;
+
+// Words Mermaid never reads as a node id.
+const FLOWCHART_KEYWORDS = new Set(['graph', 'subgraph', 'end', 'style', 'linkStyle', 'classDef', 'class', 'click', 'direction']);
+
+function getFlowchartId(id: string): string {
+  return FLOWCHART_KEYWORDS.has(id) ? getEncodedMermaidId(id) : escapeMermaidId(id);
+}
+
+interface FlowchartNodeDeclaration {
   id: string;
   label?: string;
   shape?: string;
   properties?: Record<string, string | number | boolean>;
   className?: string;
-} | null {
-  // Strip :::className suffix
-  let className: string | undefined;
-  const classIdx = text.indexOf(':::');
-  if (classIdx >= 0) {
-    className = text.slice(classIdx + 3).trim();
-    text = text.slice(0, classIdx);
-  }
+}
 
-  // Try @{ shape: ..., label: ... } expanded syntax
-  const atMatch = text.match(/^([^\s@]+)@\{(.+)\}$/s);
+/** Reads one node reference, or returns `undefined` when the text is not a complete one. */
+function getParsedNodeDeclaration(text: string): FlowchartNodeDeclaration | undefined {
+  // Strip :::className suffix
+  const classMatch = text.match(/^([\s\S]*?):::([^\s[\](){}<>|"]+)$/);
+  const className = classMatch?.[2];
+  if (classMatch) text = classMatch[1];
+
+  // @{ shape: ..., label: ... } expanded syntax, optionally after a shape
+  const atMatch = text.match(/^([^@]+)@\{([\s\S]+)\}$/);
   if (atMatch) {
-    const id = atMatch[1];
-    const body = atMatch[2].trim();
-    const properties = getMermaidProperties(body);
-    return { id, ...(properties.label !== undefined && { label: String(properties.label) }),
+    const base = getParsedNodeDeclaration(atMatch[1]);
+    if (!base) return undefined;
+    const properties = getMermaidProperties(atMatch[2].trim());
+    return { ...base, ...(properties.label !== undefined && { label: String(properties.label) }),
       ...(properties.shape !== undefined && { shape: String(properties.shape) }), properties, ...(className && { className }) };
   }
 
@@ -153,28 +165,25 @@ function parseNodeDecl(text: string): {
     const opIdx = text.indexOf(opener);
     if (opIdx < 0) continue;
     const id = text.slice(0, opIdx);
-    if (!id) continue;
-    // Find matching closer from end
-    if (!text.endsWith(closer)) continue;
-    const label = text.slice(opIdx + opener.length, text.length - closer.length);
-    return { id, label: getDecodedNodeLabel(label.trim()), shape: shapeName, ...(className && { className }) };
+    const labelEnd = text.length - closer.length;
+    if (!FLOWCHART_ID.test(id) || labelEnd < opIdx + opener.length || !text.endsWith(closer)) continue;
+    const label = text.slice(opIdx + opener.length, labelEnd);
+    return { id, label: getDecodedNodeLabel(label), shape: shapeName, ...(className && { className }) };
   }
-  // Bare node ID (no brackets). Accept entity-encoded ids (`#NN;`) from
-  // pre-release converter versions too.
-  if (/^[\p{L}\p{N}_#;.-]+$/u.test(text)) {
-    return { id: text, ...(className && { className }) };
-  }
-  return null;
+  return FLOWCHART_ID.test(text) ? { id: text, ...(className && { className }) } : undefined;
 }
 
-function getDecodedNodeLabel(label: string): string {
-  const unquoted = label.startsWith('"') && label.endsWith('"')
+function getDecodedNodeLabel(text: string): string {
+  const label = text.trim();
+  // `a[ ]` is how Mermaid writes a box that is blank on purpose.
+  if (!label && text) return ' ';
+  const unquoted = label.length > 1 && label.startsWith('"') && label.endsWith('"')
     ? label.slice(1, -1)
     : label;
   return unescapeMermaidLabel(unquoted);
 }
 
-/** Split delimiters outside quoted labels and node shapes. */
+/** Split delimiters outside quoted labels and node shapes. Empty parts are kept. */
 function getTopLevelParts(input: string, separator: string): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -188,63 +197,14 @@ function getTopLevelParts(input: string, separator: string): string[] {
       if ('])}'.includes(char)) depth = Math.max(0, depth - 1);
       const entityTerminator = separator === ';' && /#(?:quot|\d+)$/i.test(input.slice(0, i));
       if (depth === 0 && !entityTerminator && input.startsWith(separator, i)) {
-        const part = input.slice(start, i).trim();
-        if (part) parts.push(part);
+        parts.push(input.slice(start, i).trim());
         i += separator.length - 1;
         start = i + 1;
       }
     }
   }
-  const last = input.slice(start).trim();
-  if (last) parts.push(last);
+  parts.push(input.slice(start).trim());
   return parts;
-}
-
-function getTopLevelArrows(line: string): { start: number; end: number; arrow: string; label?: string }[] {
-  const arrows: { start: number; end: number; arrow: string; label?: string }[] = [];
-  let depth = 0;
-  let quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === '"' && !isMermaidEscaped(line, i)) quoted = !quoted;
-    if (quoted) continue;
-    if ('[({'.includes(char)) depth++;
-    if ('])}'.includes(char)) depth = Math.max(0, depth - 1);
-    if (depth !== 0) continue;
-
-    const arrow = line.slice(i).match(/^(?:<|o|x)?(?:-{2,}[>ox]?|-\.+-[>ox]?|={2,}[>ox]?|~{3,})/)?.[0] ?? '';
-    if (!arrow) continue;
-    let end = i + arrow.length;
-    let label: string | undefined;
-    if (line[end] === '|') {
-      const labelEnd = line.indexOf('|', end + 1);
-      if (labelEnd < 0) return [];
-      label = line.slice(end + 1, labelEnd);
-      end = labelEnd + 1;
-    }
-    arrows.push({ start: i, end, arrow, label });
-    i = end - 1;
-  }
-  return arrows;
-}
-
-function getExpandedCompactLinks(line: string): string[] {
-  const arrows = getTopLevelArrows(line);
-  if (!arrows.length) return [line];
-  const chain = arrows.map((arrow, i) => line.slice(i === 0 ? 0 : arrows[i - 1].end, arrow.start).trim());
-  chain.push(line.slice(arrows[arrows.length - 1].end).trim());
-  if (chain.some((part) => !part)) return [line];
-  const groups = chain.map((part) => getTopLevelParts(part, '&'));
-  if (groups.every((group) => group.length === 1)) return [line];
-  const links: string[] = [];
-  for (let i = 0; i < groups.length - 1; i++) {
-    for (const source of groups[i]) {
-      for (const target of groups[i + 1]) {
-        links.push(`${source} ${line.slice(arrows[i].start, arrows[i].end)} ${target}`);
-      }
-    }
-  }
-  return links;
 }
 
 // --- Edge parsing ---
@@ -299,83 +259,103 @@ const EDGE_ARROWS: [RegExp, Omit<EdgeArrowInfo, 'label'>][] = [
   [/^~~~$/, { stroke: 'invisible', arrowType: 'none', endMarker: 'arrow', bidirectional: false }],
 ];
 
-// Match an edge expression from a line and return the parsed components.
-// Handles: A --> B, A -->|label| B, A -- text --> B
-// Returns null if no edge found.
-function findEdge(line: string): {
-  sourceText: string;
-  targetText: string;
-  info: EdgeArrowInfo;
-  rest: string;
-} | null {
-  // The scanner isolates complete connectors outside quoted shapes. This
-  // avoids treating additional minimum-length dashes as part of the source ID.
-  const scanned = getTopLevelArrows(line).find((entry) => entry.arrow !== '--');
-  if (scanned && !/^.+\s+--\s+.+\s+-->/.test(line)) {
-    const info = getFlowchartArrowInfo(scanned.arrow);
-    if (info) {
-      let sourceText = line.slice(0, scanned.start).trim();
-      const edgeIdMatch = sourceText.match(/^(.*?)\s+([^\s@]+)@$/);
-      if (edgeIdMatch) sourceText = edgeIdMatch[1];
-      return { sourceText, targetText: line.slice(scanned.end).trim(),
-        info: { ...info, label: scanned.label?.trim() ?? '', ...(edgeIdMatch && { edgeId: edgeIdMatch[2] }) }, rest: '' };
-    }
+// A complete link, and the start of one whose label comes before its end
+// (`-- text -->`). Mermaid reads a leading `o` or `x` as a marker only where a
+// link can start, so `foo-->bar` links `foo`.
+const LINK = /[<ox]?(?:-{2,}[->ox]|={2,}[=>ox]|-\.+-[>ox]?|\.-\.>|~{3,})/y;
+const LINK_START = /([<ox]?)(--|==|-\.)/y;
+const LINK_ENDS: Record<string, { text: string; end: RegExp }> = {
+  '--': { text: '--', end: /-{2,}[->ox]/y },
+  '==': { text: '==', end: /={2,}[=>ox]/y },
+  '-.': { text: '.-', end: /\.+-[>ox]?/y },
+};
+
+interface FlowchartChain {
+  /** Node references between links; `a & b` is one group of two. */
+  groups: FlowchartNodeDeclaration[][];
+  links: EdgeArrowInfo[];
+}
+
+/**
+ * Reads a whole `a & b -->|label| c --> d` statement, or a list of nodes
+ * without links. Returns `undefined` if any part of it is missing or
+ * unfinished, so that its pieces never become nodes.
+ */
+function getParsedChain(line: string): FlowchartChain | undefined {
+  const texts: string[] = [];
+  const links: EdgeArrowInfo[] = [];
+  let start = 0;
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"' && !isMermaidEscaped(line, i)) { quoted = !quoted; continue; }
+    if (quoted) continue;
+    if ('[({'.includes(char)) { depth++; continue; }
+    if ('])}'.includes(char)) { depth = Math.max(0, depth - 1); continue; }
+    if (depth > 0 || !'<ox-=.~'.includes(char)) continue;
+    if ((char === 'o' || char === 'x') && !(i > start && /[\s\])}]/.test(line[i - 1]) && line.slice(start, i).trim())) continue;
+
+    const link = getParsedLink(line, i);
+    if (link === null) continue;
+    if (!link) return undefined;
+    texts.push(line.slice(start, i).trim());
+    links.push(link.info);
+    start = link.end;
+    i = link.end - 1;
   }
-  // Strategy: scan for arrow patterns in the line
-  // First try the pipe-label form: A -->|label| B
-  const pipeArrow = getTopLevelArrows(line).find((arrow) => arrow.label !== undefined);
-  if (pipeArrow) {
-    const arrowStr = pipeArrow.arrow;
-    for (const [re, info] of EDGE_ARROWS) {
-      if (re.test(arrowStr)) {
-        return {
-          sourceText: line.slice(0, pipeArrow.start).trim(),
-          targetText: line.slice(pipeArrow.end).trim(),
-          info: { ...info, label: pipeArrow.label?.trim() ?? '' },
-          rest: '',
-        };
-      }
-    }
+  if (quoted || depth > 0) return undefined;
+  texts.push(line.slice(start).trim());
+
+  const groups: FlowchartNodeDeclaration[][] = [];
+  for (const [index, text] of texts.entries()) {
+    const edgeId = index < links.length ? text.match(/^([\s\S]*\S)\s+([^\s@]+)@$/) : null;
+    if (edgeId) links[index].edgeId = edgeId[2];
+    const nodes = getTopLevelParts(edgeId ? edgeId[1] : text, '&').map(getParsedNodeDeclaration);
+    if (!nodes.every((node) => node !== undefined)) return undefined;
+    groups.push(nodes);
+  }
+  return { groups, links };
+}
+
+/** The link at `start`: `null` if there is none, `undefined` if it is unfinished. */
+function getParsedLink(line: string, start: number): { info: EdgeArrowInfo; end: number } | null | undefined {
+  LINK.lastIndex = start;
+  const arrow = LINK.exec(line)?.[0];
+  if (arrow) {
+    const info = getFlowchartArrowInfo(arrow);
+    if (!info) return undefined;
+    const end = start + arrow.length;
+    const pipe = line.slice(end).match(/^\s*\|/);
+    if (!pipe) return { info: { ...info, label: '' }, end };
+    const labelStart = end + pipe[0].length;
+    const labelEnd = getUnquotedIndex(line, '|', labelStart);
+    if (labelEnd < 0) return undefined;
+    return { info: { ...info, label: line.slice(labelStart, labelEnd).trim() }, end: labelEnd + 1 };
   }
 
-  // Try inline label form: A -- text --> B
-  // Pattern: source (dashOrEquals)+ text (dashOrEquals)+arrowhead target
-  const inlineMatch = line.match(
-    /^(.+?)\s*(--)\s+([^-][^>]*?)\s*(-->)\s*(.+)$/,
-  );
-  if (inlineMatch) {
-    return {
-      sourceText: inlineMatch[1].trim(),
-      targetText: inlineMatch[5].trim(),
-      info: {
-        stroke: 'normal',
-        arrowType: 'arrow',
-        endMarker: 'arrow',
-        bidirectional: false,
-        label: inlineMatch[3].trim(),
-      },
-      rest: '',
-    };
-  }
+  LINK_START.lastIndex = start;
+  const opening = LINK_START.exec(line);
+  if (!opening) return null;
+  const { text, end: ending } = LINK_ENDS[opening[2]];
+  const labelStart = start + opening[0].length;
+  const labelEnd = getUnquotedIndex(line, text, labelStart);
+  if (labelEnd < 0) return undefined;
+  ending.lastIndex = labelEnd;
+  const close = ending.exec(line)?.[0];
+  const label = line.slice(labelStart, labelEnd).trim();
+  if (!close || !label) return undefined;
+  const info = getFlowchartArrowInfo(`${opening[1]}${opening[2] === '-.' ? '-' : ''}${close}`);
+  return info && { info: { ...info, label }, end: labelEnd + close.length };
+}
 
-  // Try simple form: A --> B (possibly chained: A --> B --> C)
-  // Find longest matching arrow
-  for (const [re, info] of EDGE_ARROWS) {
-    // Build pattern to find arrow in line
-    const arrowSource = re.source.replace(/^\^/, '').replace(/\$$/, '');
-    const fullRe = new RegExp(`^(.+?)\\s*(${arrowSource})\\s*(.+)$`);
-    const m = line.match(fullRe);
-    if (m) {
-      return {
-        sourceText: m[1].trim(),
-        targetText: m[3].trim(),
-        info: { ...info, label: '' },
-        rest: '',
-      };
-    }
+function getUnquotedIndex(text: string, search: string, start: number): number {
+  let quoted = false;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === '"' && !isMermaidEscaped(text, i)) quoted = !quoted;
+    else if (!quoted && text.startsWith(search, i)) return i;
   }
-
-  return null;
+  return -1;
 }
 
 // --- Click parsing ---
@@ -461,10 +441,13 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
   // (a linkStyle may reference an edge index declared later in the source).
   const linkStyles: { indices: number[] | 'default'; props: Record<string, string> }[] = [];
   let defaultLinkStyle: Record<string, string> | undefined;
-  let edgeCounter = 0;
 
   // Subgraph stack for tracking parentId
   const parentStack: (string | null)[] = [null];
+
+  function addUnknownStatement(line: string): void {
+    ((source ??= {}).unknownStatements ??= []).push(line);
+  }
 
   function ensureNode(id: string, label?: string, shape?: string, className?: string): FlowchartNode {
     if (!nodeMap.has(id)) {
@@ -473,7 +456,8 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
         id,
         parentId: parentStack[parentStack.length - 1],
         initialNodeId: null,
-        label: label ?? '',
+        // No label: Mermaid shows the id. An empty string would be a blank box.
+        label: label ?? null,
         data: {},
         ...(shape && shape !== 'rectangle' && { shape }),
       });
@@ -493,9 +477,12 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
     return node;
   }
 
-  const statements = lines.slice(1)
-    .flatMap((line) => getTopLevelParts(line, ';'))
-    .flatMap(getExpandedCompactLinks);
+  function ensureDeclaredNode({ id, label, shape, className, properties }: FlowchartNodeDeclaration): void {
+    const node = ensureNode(id, label, shape, className);
+    if (properties) node.data.properties = { ...node.data.properties, ...properties };
+  }
+
+  const statements = lines.slice(1).flatMap((line) => getTopLevelParts(line, ';'));
   for (const statement of statements) {
     const line = statement.trim();
     if (!line) continue;
@@ -523,11 +510,16 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
     }
 
     // subgraph
-    const subgraphMatch = line.match(/^subgraph\s+(\S+?)(?:\s*\[(.+)\])?\s*$/);
-    if (subgraphMatch) {
-      const subId = subgraphMatch[1];
-      const subLabel = subgraphMatch[2]?.trim() ?? unescapeMermaidId(subId);
-      ensureNode(subId, subLabel);
+    if (/^subgraph(?:\s|$)/.test(line)) {
+      const subgraphMatch = line.match(/^subgraph\s+(\S+?)(?:\s*\[(.+)\])?\s*$/);
+      const subId = subgraphMatch?.[1];
+      if (subId === undefined || !(FLOWCHART_ID.test(subId) || /^"[^"]+"$/.test(subId))) {
+        // Keep its statements in the enclosing group, and its `end` paired.
+        parentStack.push(parentStack[parentStack.length - 1]);
+        addUnknownStatement(line);
+        continue;
+      }
+      ensureNode(subId, subgraphMatch![2]?.trim() ?? unescapeMermaidId(subId));
       parentStack.push(subId);
       continue;
     }
@@ -576,7 +568,7 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
 
     // style directive
     const styleMatch = line.match(/^style\s+(\S+)\s+(.+)$/);
-    if (styleMatch) {
+    if (styleMatch && FLOWCHART_ID.test(styleMatch[1])) {
       const nodeId = styleMatch[1];
       const propsStr = styleMatch[2];
       ensureNode(nodeId);
@@ -610,7 +602,7 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
     // click <nodeId> ["url"|call fn()|fn] ["tooltip"] [_target]
     // Two Mermaid forms: hyperlink and callback. Both captured structurally.
     const clickMatch = line.match(/^click\s+(\S+)\s+(.+)$/);
-    if (clickMatch) {
+    if (clickMatch && FLOWCHART_ID.test(clickMatch[1])) {
       const nodeId = clickMatch[1];
       const rest = clickMatch[2].trim();
       const click = parseClick(rest);
@@ -625,95 +617,44 @@ export function fromMermaidFlowchart(input: string): MermaidFlowchartGraph {
       }
     }
 
-    // Try parsing as edge chain (A --> B --> C)
-    let remaining = line;
-    let foundEdge = false;
-    while (remaining) {
-      const edgeResult = findEdge(remaining);
-      if (!edgeResult) break;
-      foundEdge = true;
-
-      // Parse source node
-      const sourceDecl = parseNodeDecl(edgeResult.sourceText);
-      if (sourceDecl) {
-        ensureNode(sourceDecl.id, sourceDecl.label, sourceDecl.shape, sourceDecl.className);
-        if (sourceDecl.properties) nodeMap.get(sourceDecl.id)!.data.properties = { ...nodeMap.get(sourceDecl.id)!.data.properties, ...sourceDecl.properties };
-      }
-
-      // Parse target — might have more edges chained
-      const targetDecl = parseNodeDecl(edgeResult.targetText);
-      let targetId: string;
-      if (targetDecl) {
-        ensureNode(targetDecl.id, targetDecl.label, targetDecl.shape, targetDecl.className);
-        if (targetDecl.properties) nodeMap.get(targetDecl.id)!.data.properties = { ...nodeMap.get(targetDecl.id)!.data.properties, ...targetDecl.properties };
-        targetId = targetDecl.id;
-        remaining = ''; // consumed
-      } else {
-        // Target might be chained: B --> C. Take first word as target ID.
-        const nextEdge = findEdge(edgeResult.targetText);
-        if (nextEdge) {
-          const tDecl = parseNodeDecl(nextEdge.sourceText);
-          if (tDecl) {
-            ensureNode(tDecl.id, tDecl.label, tDecl.shape, tDecl.className);
-            targetId = tDecl.id;
-          } else {
-            targetId = nextEdge.sourceText;
-            ensureNode(targetId);
-          }
-          remaining = edgeResult.targetText; // continue chain
-        } else {
-          targetId = edgeResult.targetText;
-          ensureNode(targetId);
-          remaining = '';
-        }
-      }
-
-      const sourceId = sourceDecl ? sourceDecl.id : edgeResult.sourceText;
-      ensureNode(sourceId);
-
-      const info = edgeResult.info;
-      const edgeId = info.edgeId ?? generateEdgeId(sourceId, targetId, edgeCounter);
-      edgeCounter++;
-      edges.push({
-        type: 'edge',
-        id: edgeId,
-        sourceId,
-        targetId,
-        label: info.label ? unescapeMermaidLabel(info.label) : '',
-        mode: info.bidirectional ? 'bidirectional' : info.arrowType === 'none' ? 'undirected' : 'directed',
-        data: {
-          ...(info.edgeId && { explicitId: true }),
-          ...(info.arrowToken && { arrowToken: info.arrowToken }),
-          stroke: info.stroke,
-          arrowType: info.arrowType,
-          ...(info.endMarker !== 'arrow' && { endMarker: info.endMarker }),
-          ...(info.startMarker && { startMarker: info.startMarker }),
-          ...(info.bidirectional && { bidirectional: true }),
-        },
-      });
-    }
-
-    if (foundEdge) continue;
-
-    // Standalone node declaration
-    const nodeDecl = parseNodeDecl(line);
-    if (nodeDecl) {
-      ensureNode(nodeDecl.id, nodeDecl.label, nodeDecl.shape, nodeDecl.className);
-      if (nodeDecl.properties) nodeMap.get(nodeDecl.id)!.data.properties = { ...nodeMap.get(nodeDecl.id)!.data.properties, ...nodeDecl.properties };
+    // Nodes, alone or linked: `A`, `A & B`, `A --> B & C --> D`
+    const chain = FLOWCHART_KEYWORDS.has(line) ? undefined : getParsedChain(line);
+    if (!chain) {
+      addUnknownStatement(line);
       continue;
     }
-
-    // Semicolon-separated statements
-    if (line.includes(';')) {
-      const stmts = line.split(';').map((s) => s.trim()).filter(Boolean);
-      for (const stmt of stmts) {
-        const nd = parseNodeDecl(stmt);
-        if (nd) {
-          ensureNode(nd.id, nd.label, nd.shape);
+    if (!chain.links.length) for (const node of chain.groups[0]) ensureDeclaredNode(node);
+    for (const [index, { edgeId, ...info }] of chain.links.entries()) {
+      const sources = chain.groups[index];
+      const targets = chain.groups[index + 1];
+      for (const [sourceIndex, source] of sources.entries()) {
+        ensureDeclaredNode(source);
+        for (const [targetIndex, target] of targets.entries()) {
+          ensureDeclaredNode(target);
+          const sourceId = source.id;
+          const targetId = target.id;
+          // Like Mermaid, an id on a fan of links names the last source's first link.
+          const explicitId = sourceIndex === sources.length - 1 && targetIndex === 0 ? edgeId : undefined;
+          edges.push({
+            type: 'edge',
+            id: explicitId ?? generateEdgeId(sourceId, targetId, edges.length),
+            sourceId,
+            targetId,
+            label: info.label ? unescapeMermaidLabel(info.label) : '',
+            mode: info.bidirectional ? 'bidirectional' : info.arrowType === 'none' ? 'undirected' : 'directed',
+            data: {
+              ...(explicitId && { explicitId: true }),
+              ...(info.arrowToken && { arrowToken: info.arrowToken }),
+              stroke: info.stroke,
+              arrowType: info.arrowType,
+              ...(info.endMarker !== 'arrow' && { endMarker: info.endMarker }),
+              ...(info.startMarker && { startMarker: info.startMarker }),
+              ...(info.bidirectional && { bidirectional: true }),
+            },
+          });
         }
       }
     }
-    ((source ??= {}).unknownStatements ??= []).push(line);
   }
 
   // Apply class assignments to node data
@@ -899,7 +840,7 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
   while (stack.length) {
     const { node, indent } = stack.pop()!;
     if (!node) { lines.push(`${indent}end`); continue; }
-    const mermaidId = escapeMermaidId(node.id);
+    const mermaidId = getFlowchartId(node.id);
     const displayLabel = node.label || (mermaidId === node.id ? '' : getMermaidIdDisplay(node.id));
     if (isParent.has(node.id)) {
       const label = displayLabel ? `[${escapeMermaidLabel(displayLabel)}]` : '';
@@ -927,7 +868,7 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
   }
 
   for (const node of graph.nodes) {
-    if (node.style && Object.keys(node.style).length) lines.push(`    style ${escapeMermaidId(node.id)} ${Object.entries(node.style).map(([key, value]) => `${key}:${value}`).join(',')}`);
+    if (node.style && Object.keys(node.style).length) lines.push(`    style ${getFlowchartId(node.id)} ${Object.entries(node.style).map(([key, value]) => `${key}:${value}`).join(',')}`);
   }
 
   // Emit edges
@@ -966,9 +907,9 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
       labelStr = `|${escapeMermaidLabel(edge.label)}|`;
     }
     lines.push(
-      `    ${escapeMermaidId(edge.sourceId)} ${d?.explicitId ? `${escapeMermaidId(edge.id)}@` : ''}${arrow}${labelStr} ${escapeMermaidId(edge.targetId)}`,
+      `    ${getFlowchartId(edge.sourceId)} ${d?.explicitId ? `${getFlowchartId(edge.id)}@` : ''}${arrow}${labelStr} ${getFlowchartId(edge.targetId)}`,
     );
-    if (d?.properties) lines.push(`    ${escapeMermaidId(edge.id)}@{ ${toMermaidProperties(d.properties)} }`);
+    if (d?.properties) lines.push(`    ${getFlowchartId(edge.id)}@{ ${toMermaidProperties(d.properties)} }`);
   }
 
   // Emit class assignments
@@ -982,7 +923,7 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
     }
   }
   for (const [cls, nodeIds] of classAssignments) {
-    lines.push(`    class ${nodeIds.map(escapeMermaidId).join(',')} ${cls}`);
+    lines.push(`    class ${nodeIds.map(getFlowchartId).join(',')} ${cls}`);
   }
 
   // Emit linkStyle directives with recomputed indices. Group edges that share
@@ -1018,15 +959,15 @@ export function toMermaidFlowchart(graph: MermaidFlowchartGraph): string {
       if (click.kind === 'href') {
         const target = click.linkTarget ? ` ${click.linkTarget}` : '';
         lines.push(
-          `    click ${escapeMermaidId(node.id)} href "${escapeMermaidLabel(click.target)}"${tip}${target}`,
+          `    click ${getFlowchartId(node.id)} href "${escapeMermaidLabel(click.target)}"${tip}${target}`,
         );
       } else {
         const kw = click.explicitCall ? 'call ' : '';
-        lines.push(`    click ${escapeMermaidId(node.id)} ${kw}${click.target}${tip}`);
+        lines.push(`    click ${getFlowchartId(node.id)} ${kw}${click.target}${tip}`);
       }
     } else if (node.data?.link) {
       const tip = node.data.tooltip ? ` "${escapeMermaidLabel(node.data.tooltip)}"` : '';
-      lines.push(`    click ${escapeMermaidId(node.id)} "${escapeMermaidLabel(node.data.link)}"${tip}`);
+      lines.push(`    click ${getFlowchartId(node.id)} "${escapeMermaidLabel(node.data.link)}"${tip}`);
     }
   }
 

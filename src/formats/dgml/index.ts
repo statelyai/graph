@@ -436,13 +436,14 @@ function toRawDGML(graph: DGMLGraph, options: DGMLExportOptions = {}): string {
       throw new Error(
         'DGML: fresh export cannot retain implicit declaration provenance'
       );
-    if (node.initialNodeId != null || typeof node.label !== 'string')
+    if (node.initialNodeId != null || (node.label != null && typeof node.label !== 'string'))
       throw new Error('DGML: string label/empty initial node required');
     if (node.parentId != null && !nodes.has(node.parentId))
       throw new Error('DGML: missing parent');
     const attrs = getEntityAttributes(node.data, definitions, true);
     attrs.Id = node.id;
-    attrs.Label = node.label;
+    // A node without a label is shown by its id, here as in DGML itself.
+    if (node.label != null) attrs.Label = node.label;
     if (node.data?.group) attrs.Group = node.data.group;
     else if (parents.has(node.id)) attrs.Group = 'Expanded';
     lines.push(
