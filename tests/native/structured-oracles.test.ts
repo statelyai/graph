@@ -114,7 +114,8 @@ describe('Cytoscape native interpretation', () => {
       expect(cy.getElementById('__proto__').position()).toEqual({ x: 10, y: 20 });
       expect(cy.getElementById('__proto__').data('nodeData')).toBe(42);
       expect(cy.getElementById('雪🙂').data('nodeData')).toEqual([1, null]);
-      expect(cy.getElementById('雪🙂').data('label')).toBeNull();
+      // Cytoscape.js draws nothing for a null label, so the export writes the id.
+      expect(cy.getElementById('雪🙂').data('label')).toBe('雪🙂');
       expect(cy.getElementById('e2').data('mode')).toBe('undirected');
       expect(cy.getElementById('isolated').connectedEdges()).toHaveLength(0);
       expect(cy.getElementById('loop').source().id()).toBe('雪🙂');
